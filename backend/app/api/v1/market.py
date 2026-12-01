@@ -26,9 +26,11 @@ router = APIRouter(prefix="/market", tags=["Market"])
 _cache: dict = {"data": None, "ts": 0.0}
 _CACHE_TTL = 15  # seconds
 
-# NSE BhavCopy GSec cache (6-hour TTL)
+# NSE BhavCopy GSec & FO caches
 _gsec_cache: dict = {"by_key": {}, "list": [], "trade_date": None, "ts": 0.0}
 _GSEC_TTL = 21600  # 6 hours
+_fo_cache: dict = {"by_symbol": {}, "trade_date": None, "ts": 0.0}
+_FO_TTL = 900  # 15 minutes
 
 # Webhook-pushed live overrides & SSE subscriber queues
 _webhook_quotes: dict[str, dict] = {}
@@ -178,7 +180,7 @@ async def _load_nse_gsec_bhavcopy(client: httpx.AsyncClient) -> dict:
                 cls_p = float(row.get("ClsPric") or row.get("LastPric") or 0)
                 last_p = float(row.get("LastPric") or cls_p)
                 prev_p = float(row.get("PrvsClsgPric") or cls_p)
-                price = round(cls_p or last_p, 4)
+                price = round(last_p or cls_p, 4)
                 if price <= 0:
                     continue
 
@@ -218,6 +220,43 @@ async def _load_nse_gsec_bhavcopy(client: httpx.AsyncClient) -> dict:
             continue
 
     return _gsec_cache
+
+
+def get_fo_ltp_map_sync(symbols: List[str]) -> dict[str, float]:
+    """Synchronously fetch & cache NSE F&O BhavCopy LTPs for a list of trading symbols."""
+    if not symbols:
+        return {}
+    now = time.time()
+    if not _fo_cache["by_symbol"] or (now - _fo_cache["ts"]) >= _FO_TTL:
+        for days_back in range(0, 7):
+            dt = date.today() - timedelta(days=days_back)
+            ds = dt.strftime("%Y%m%d")
+            url = f"https://nsearchives.nseindia.com/content/fo/BhavCopy_NSE_FO_0_0_0_{ds}_F_0000.csv.zip"
+            try:
+                resp = httpx.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=12.0)
+                if resp.status_code != 200 or resp.content[:2] != b"PK":
+                    continue
+                with zipfile.ZipFile(io.BytesIO(resp.content)) as zf:
+                    csv_name = zf.namelist()[0]
+                    raw_text = zf.read(csv_name).decode("utf-8", errors="ignore")
+                by_symbol: dict[str, float] = {}
+                for row in csv.DictReader(io.StringIO(raw_text)):
+                    fin_nm = (row.get("FinInstrmNm") or "").strip().upper()
+                    if not fin_nm:
+                        continue
+                    lp = float(row.get("LastPric") or row.get("ClsPric") or row.get("SttlmPric") or 0)
+                    if lp > 0:
+                        by_symbol[fin_nm] = round(lp, 2)
+                if by_symbol:
+                    _fo_cache["by_symbol"] = by_symbol
+                    _fo_cache["trade_date"] = dt.isoformat()
+                    _fo_cache["ts"] = now
+                    break
+            except Exception:
+                continue
+
+    lookup = _fo_cache["by_symbol"]
+    return {s: lookup[s.upper()] for s in symbols if s and s.upper() in lookup}
 
 
 # ─────────────────────────── AMFI Mutual Fund Lookup ──────────────────────────

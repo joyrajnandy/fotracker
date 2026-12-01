@@ -242,8 +242,23 @@ def calculate_pnl(db: Session, user_id: int, financial_year: str) -> dict:
         .all()
     )
     price_map = {(sp.symbol, sp.expiry_date): float(sp.current_price) for sp in saved_prices}
+
+    # Auto-fetch live/BhavCopy LTP for any open positions without a saved price
+    missing_syms = [
+        p["symbol"] for p in open_positions if (p["symbol"], p["expiry_date"]) not in price_map
+    ]
+    auto_prices: dict[str, float] = {}
+    if missing_syms:
+        try:
+            from app.api.v1.market import get_fo_ltp_map_sync
+            auto_prices = get_fo_ltp_map_sync(missing_syms)
+        except Exception:
+            auto_prices = {}
+
     for p in open_positions:
         cp = price_map.get((p["symbol"], p["expiry_date"]))
+        if cp is None:
+            cp = auto_prices.get(p["symbol"])
         if cp is not None:
             p["current_price"] = round(cp, 2)
             p["current_value"] = round(cp * p["net_qty"], 2)

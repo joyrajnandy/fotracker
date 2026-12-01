@@ -74,7 +74,7 @@ export default function PnLPage() {
       .then(({ data }) => {
         setSummary(data)
         setCustomBrokerage(data.total_brokerage)
-        setPerTradeFee(data.per_trade_fee ?? 25.7)
+        setPerTradeFee(data.per_trade_fee ?? 20.0)
       })
       .finally(() => setLoading(false))
   }, [fy])
@@ -325,7 +325,7 @@ export default function PnLPage() {
               />
             ) : (
               <Text strong className="num-tabular" style={{ fontSize: 17 }}>
-                ₹{summary?.per_trade_fee ?? 25.7} ({fmt(summary?.calculated_brokerage ?? 0)})
+                ₹{summary?.per_trade_fee ?? 20.0} ({fmt(summary?.calculated_brokerage ?? 0)})
               </Text>
             )}
           </Col>
