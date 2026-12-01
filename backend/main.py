@@ -10,7 +10,7 @@ from sqlalchemy import inspect, text
 from app.core.config import settings
 from app.core.database import Base, engine, SessionLocal
 from app.core.security import get_password_hash
-from app.models import user as _user_mod, trade as _trade_mod, investment as _inv_mod, interest as _int_mod, target as _tgt_mod, broker_cash as _bc_mod  # noqa: F401
+from app.models import user as _user_mod, trade as _trade_mod, investment as _inv_mod, interest as _int_mod, target as _tgt_mod, broker_cash as _bc_mod, open_position_price as _opp_mod, withdrawal as _wd_mod  # noqa: F401
 from app.models.brokerage import BrokerageSetting  # noqa: F401
 from app.models.user import User
 from app.api.v1.router import api_router

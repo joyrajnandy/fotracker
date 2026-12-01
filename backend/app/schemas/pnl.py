@@ -24,7 +24,9 @@ class OpenPosition(BaseModel):
     net_qty: float          # +ve = Long, -ve = Short
     avg_price: float
     open_value: float       # net cashflow of open leg (buy_cost - sell_proceeds, or signed)
-    unrealised_pnl: float   # current_value - cost (0 until live price / exit)
+    current_price: Optional[float] = None
+    current_value: float = 0.0
+    unrealised_pnl: float   # open_value + current_price * net_qty
 
 
 class PnLSummary(BaseModel):

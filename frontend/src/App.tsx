@@ -9,6 +9,7 @@ import TradeBookPage from '@/pages/TradeBook/TradeBook'
 import PnLPage from '@/pages/PnL/PnL'
 import TargetPage from '@/pages/Target/Target'
 import GSecPage from '@/pages/GSec/GSec'
+import WithdrawalPage from '@/pages/Withdrawal/Withdrawal'
 import UsersPage from '@/pages/Admin/Users'
 
 function PrivateRoute({ children }: { children: React.ReactNode }) {
@@ -58,6 +59,7 @@ export default function App() {
             <Route path="pnl" element={<PnLPage />} />
             <Route path="target" element={<TargetPage />} />
             <Route path="gsec" element={<GSecPage />} />
+            <Route path="withdrawal" element={<WithdrawalPage />} />
             <Route path="users" element={<AdminRoute><UsersPage /></AdminRoute>} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />

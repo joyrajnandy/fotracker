@@ -144,6 +144,8 @@ export interface OpenPosition {
   net_qty: number
   avg_price: number
   open_value: number
+  current_price?: number | null
+  current_value?: number
   unrealised_pnl: number
 }
 
@@ -226,4 +228,31 @@ export interface AIInsights {
     brokerage_drag_pct: number
   }
   suggestions: AISuggestion[]
+}
+
+export interface WithdrawalItem {
+  id: number
+  amount: number
+  withdrawal_date: string
+  description: string | null
+  source: 'manual' | 'interest' | string
+  interest_id: number | null
+  financial_year: string
+  created_at?: string | null
+}
+
+export interface WithdrawalSummary {
+  financial_year: string
+  total_withdrawals: number
+  total_interest_withdrawals: number
+  total_manual_withdrawals: number
+  last_month_fo_profit: number
+  last_month_label: string
+  entries: WithdrawalItem[]
+}
+
+export interface WithdrawalCreateResponse {
+  entry: WithdrawalItem
+  exceeds_last_month_profit: boolean
+  warning_message?: string | null
 }

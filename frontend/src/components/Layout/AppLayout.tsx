@@ -15,6 +15,7 @@ import {
   MenuOutlined,
   TeamOutlined,
   BankOutlined,
+  WalletOutlined,
 } from '@ant-design/icons'
 import { useAuthStore } from '@/store/authStore'
 import { authApi } from '@/services/api'
@@ -29,8 +30,9 @@ const BASE_NAV_ITEMS = [
   { key: '/home',      icon: <HomeOutlined />,          label: 'Portfolio Home' },
   { key: '/tradebook', icon: <UnorderedListOutlined />, label: 'Trade Book' },
   { key: '/pnl',       icon: <FundOutlined />,          label: 'P & L Analytics' },
-  { key: '/target',    icon: <AimOutlined />,           label: 'Targets' },
-  { key: '/gsec',      icon: <BankOutlined />,          label: 'GSec Bonds' },
+  { key: '/target',     icon: <AimOutlined />,           label: 'Targets' },
+  { key: '/gsec',       icon: <BankOutlined />,          label: 'GSec Bonds' },
+  { key: '/withdrawal', icon: <WalletOutlined />,        label: 'Withdrawals' },
 ]
 
 export default function AppLayout() {

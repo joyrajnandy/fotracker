@@ -40,22 +40,59 @@ def _all_quarters_in_fy(financial_year: str) -> List[tuple]:
     ]
 
 
-def _all_weeks_in_fy(financial_year: str) -> List[tuple]:
+# NSE/BSE Market Holidays (2024-2027)
+INDIAN_MARKET_HOLIDAYS = {
+    # 2025
+    date(2025, 2, 26), date(2025, 3, 14), date(2025, 3, 31), date(2025, 4, 10),
+    date(2025, 4, 14), date(2025, 4, 18), date(2025, 5, 1), date(2025, 8, 15),
+    date(2025, 8, 27), date(2025, 10, 2), date(2025, 10, 21), date(2025, 10, 22),
+    date(2025, 11, 5), date(2025, 12, 25),
+    # 2026
+    date(2026, 1, 26), date(2026, 3, 3), date(2026, 3, 26), date(2026, 3, 31),
+    date(2026, 4, 3), date(2026, 4, 14), date(2026, 5, 1), date(2026, 5, 28),
+    date(2026, 6, 26), date(2026, 9, 14), date(2026, 10, 2), date(2026, 10, 20),
+    date(2026, 11, 10), date(2026, 11, 24), date(2026, 12, 25),
+    # 2027
+    date(2027, 1, 26), date(2027, 3, 22), date(2027, 3, 26),
+}
+
+
+def _is_market_holiday(d: date) -> bool:
+    return d.weekday() >= 5 or d in INDIAN_MARKET_HOLIDAYS
+
+
+def _all_weeks_with_cal_in_fy(financial_year: str) -> List[tuple]:
     yr = int(financial_year.split("-")[0])
     start = date(yr, 4, 1)
     end = date(yr + 1, 3, 31)
-    # Weeks end every Thursday (Friday=4 .. Thursday=3), clipped to [fy_start, fy_end]
+    # Weeks run Friday (4) to Thursday (3), adjusted for market closing days
     cur = start - timedelta(days=(start.weekday() - 4) % 7)
     weeks = []
     week_num = 1
     while cur <= end:
-        w_start = max(cur, start)
-        w_end = min(cur + timedelta(days=6), end)
-        label = f"W{week_num} ({w_start.strftime('%d %b')} - {w_end.strftime('%d %b %Y')})"
-        weeks.append((label, w_start, w_end))
+        cal_start = max(cur, start)
+        cal_end = min(cur + timedelta(days=6), end)
+
+        disp_start = cal_start
+        while disp_start <= cal_end and _is_market_holiday(disp_start):
+            disp_start += timedelta(days=1)
+
+        disp_end = cal_end
+        while disp_end >= disp_start and _is_market_holiday(disp_end):
+            disp_end -= timedelta(days=1)
+
+        if disp_start > disp_end:
+            disp_start, disp_end = cal_start, cal_end
+
+        label = f"W{week_num} ({disp_start.strftime('%d %b')} - {disp_end.strftime('%d %b %Y')})"
+        weeks.append((label, disp_start, disp_end, cal_start, cal_end))
         cur += timedelta(weeks=1)
         week_num += 1
     return weeks
+
+
+def _all_weeks_in_fy(financial_year: str) -> List[tuple]:
+    return [(lbl, ds, de) for lbl, ds, de, _, _ in _all_weeks_with_cal_in_fy(financial_year)]
 
 
 def _pro_rata_target(
@@ -314,10 +351,10 @@ def get_target_achievement(db: Session, user_id: int, financial_year: str) -> di
             "is_future": m_start > today,
         })
 
-    # ── Weeks (pro-rata by deposit date & remaining days) ──
+    # ── Weeks (pro-rata by deposit date & remaining days; trading dates skip market holidays) ──
     weeks = []
-    for label, w_start, w_end in _all_weeks_in_fy(financial_year):
-        w_tgt, cap = _pro_rata_target(cash_entries, w_start, w_end, fy_start, total_fy_days)
+    for label, w_start, w_end, cal_start, cal_end in _all_weeks_with_cal_in_fy(financial_year):
+        w_tgt, cap = _pro_rata_target(cash_entries, cal_start, cal_end, fy_start, total_fy_days)
         effective_end = min(w_end, today)
         is_future = w_start > today
         pnl = calculate_period_pnl(all_trades, w_start, effective_end, 20.0, custom_total, total_trades_count) if not is_future else 0.0

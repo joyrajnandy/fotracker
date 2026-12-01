@@ -99,8 +99,20 @@ export const tradebookApi = {
 // ── P&L ──────────────────────────────────────────────────────────────────────
 export const pnlApi = {
   getSummary: (fy?: string) => api.get('/pnl/summary', { params: { financial_year: fy } }),
-  updateBrokerage: (fy: string, custom_total_brokerage: number | null, per_trade_fee = 25.7) =>
+  updateBrokerage: (fy: string, custom_total_brokerage: number | null, per_trade_fee = 20.0) =>
     api.put('/pnl/brokerage', { custom_total_brokerage, per_trade_fee }, { params: { financial_year: fy } }),
+  updateOpenPositionPrice: (
+    fy: string,
+    payload: { symbol: string; expiry_date: string | null; current_price: number }
+  ) => api.put('/pnl/open-position-price', payload, { params: { financial_year: fy } }),
+}
+
+// ── Withdrawals ──────────────────────────────────────────────────────────────
+export const withdrawalApi = {
+  getSummary: (fy?: string) => api.get('/withdrawals', { params: { financial_year: fy } }),
+  create: (data: { amount: number; withdrawal_date: string; description?: string; financial_year?: string }) =>
+    api.post('/withdrawals', data),
+  remove: (id: number) => api.delete(`/withdrawals/${id}`),
 }
 
 // ── Target ───────────────────────────────────────────────────────────────────

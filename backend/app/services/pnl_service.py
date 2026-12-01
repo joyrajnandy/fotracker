@@ -4,6 +4,7 @@ from datetime import date
 from typing import Optional
 from app.models.trade import Trade
 from app.models.brokerage import BrokerageSetting
+from app.models.open_position_price import OpenPositionPrice
 
 
 def _get_symbol_base(symbol: str) -> str:
@@ -59,7 +60,7 @@ def calculate_zerodha_charges(trades: list, brokerage_per_order: float = 20.0) -
         if t.trade_type == "buy":
             stamp += val * (0.00002 if is_fut else 0.00003)
         else:
-            stt += val * (0.0002 if is_fut else 0.001)
+            stt += val * (0.0005 if is_fut else 0.0015)
 
         if is_fut:
             exch_charge += 0.0 if is_bse else val * 0.0000173
@@ -234,7 +235,25 @@ def calculate_pnl(db: Session, user_id: int, financial_year: str) -> dict:
 
     pnl_records.sort(key=lambda x: x["expiry_date"] or date.min, reverse=True)
     open_positions.sort(key=lambda x: (x["expiry_date"] or date.max, x["symbol"]))
-    total_unrealised = round(sum(p["open_value"] for p in open_positions), 2)
+
+    saved_prices = (
+        db.query(OpenPositionPrice)
+        .filter(OpenPositionPrice.user_id == user_id)
+        .all()
+    )
+    price_map = {(sp.symbol, sp.expiry_date): float(sp.current_price) for sp in saved_prices}
+    for p in open_positions:
+        cp = price_map.get((p["symbol"], p["expiry_date"]))
+        if cp is not None:
+            p["current_price"] = round(cp, 2)
+            p["current_value"] = round(cp * p["net_qty"], 2)
+            p["unrealised_pnl"] = round(p["open_value"] + (cp * p["net_qty"]), 2)
+        else:
+            p["current_price"] = None
+            p["current_value"] = 0.0
+            p["unrealised_pnl"] = 0.0
+
+    total_unrealised = round(sum(p["unrealised_pnl"] for p in open_positions), 2)
 
     return {
         "total_profit": round(total_profit, 2),
@@ -274,3 +293,34 @@ def calculate_period_pnl(
     else:
         brokerage = calculate_zerodha_charges(period, per_order_fee)
     return round(gross - brokerage, 2)
+
+
+def set_open_position_price(
+    db: Session,
+    user_id: int,
+    symbol: str,
+    expiry_date: Optional[date],
+    current_price: float,
+) -> OpenPositionPrice:
+    row = (
+        db.query(OpenPositionPrice)
+        .filter(
+            OpenPositionPrice.user_id == user_id,
+            OpenPositionPrice.symbol == symbol,
+            OpenPositionPrice.expiry_date == expiry_date,
+        )
+        .first()
+    )
+    if row:
+        row.current_price = current_price
+    else:
+        row = OpenPositionPrice(
+            user_id=user_id,
+            symbol=symbol,
+            expiry_date=expiry_date,
+            current_price=current_price,
+        )
+        db.add(row)
+    db.commit()
+    db.refresh(row)
+    return row
