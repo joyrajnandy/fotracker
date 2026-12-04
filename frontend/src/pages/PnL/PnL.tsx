@@ -33,32 +33,6 @@ export default function PnLPage() {
   const [editingBrokerage, setEditingBrokerage] = useState(false)
   const [customBrokerage, setCustomBrokerage] = useState<number>(0)
   const [perTradeFee, setPerTradeFee] = useState<number>(20.0)
-  const [openPriceDrafts, setOpenPriceDrafts] = useState<Record<string, number | null>>({})
-  const [savingPriceKey, setSavingPriceKey] = useState<string | null>(null)
-
-  async function saveOpenPositionPrice(row: OpenPosition) {
-    const key = `${row.symbol}-${row.expiry_date ?? ''}`
-    const draft = openPriceDrafts[key]
-    const price = draft !== undefined ? draft : row.current_price
-    if (price === null || price === undefined || price < 0) {
-      message.warning('Enter a valid current price (>= 0)')
-      return
-    }
-    setSavingPriceKey(key)
-    try {
-      const { data } = await pnlApi.updateOpenPositionPrice(fy, {
-        symbol: row.symbol,
-        expiry_date: row.expiry_date,
-        current_price: Number(price),
-      })
-      setSummary(data)
-      message.success(`Updated LTP for ${row.symbol}`)
-    } catch {
-      message.error('Failed to update current price')
-    } finally {
-      setSavingPriceKey(null)
-    }
-  }
 
   useEffect(() => {
     homeApi.getFinancialYears().then(({ data }) => {
@@ -403,39 +377,16 @@ export default function PnLPage() {
                 render: (v: number) => fmt(v),
               },
               {
-                title: 'Current Price (LTP)', key: 'cp', width: 190,
-                render: (_: any, row: OpenPosition) => {
-                  const key = `${row.symbol}-${row.expiry_date ?? ''}`
-                  const val = openPriceDrafts[key] !== undefined ? openPriceDrafts[key] : (row.current_price ?? null)
-                  return (
-                    <Space size={4}>
-                      <InputNumber
-                        size="small"
-                        min={0}
-                        step={0.5}
-                        placeholder="LTP"
-                        value={val}
-                        onChange={(v) => setOpenPriceDrafts((prev) => ({ ...prev, [key]: v !== null ? Number(v) : null }))}
-                        onPressEnter={() => saveOpenPositionPrice(row)}
-                        style={{ width: 95 }}
-                      />
-                      <Button
-                        size="small"
-                        type="primary"
-                        loading={savingPriceKey === key}
-                        onClick={() => saveOpenPositionPrice(row)}
-                      >
-                        Save
-                      </Button>
-                    </Space>
-                  )
-                },
+                title: 'Current Price (NSE LTP)', dataIndex: 'current_price', key: 'cp', align: 'right' as const,
+                sorter: (a: OpenPosition, b: OpenPosition) => (a.current_price ?? 0) - (b.current_price ?? 0),
+                render: (v: number | null | undefined) =>
+                  v != null ? <Text strong>{fmt(v)}</Text> : <Text type="secondary">—</Text>,
               },
               {
                 title: 'Current Value', dataIndex: 'current_value', key: 'cv', align: 'right' as const,
                 sorter: (a: OpenPosition, b: OpenPosition) => (a.current_value ?? 0) - (b.current_value ?? 0),
                 render: (v: number | undefined, row: OpenPosition) =>
-                  row.current_price != null ? fmt(v ?? 0) : <Text type="secondary">Enter LTP</Text>,
+                  row.current_price != null ? fmt(v ?? 0) : <Text type="secondary">—</Text>,
               },
               {
                 title: 'Unrealised P&L', dataIndex: 'unrealised_pnl', key: 'upnl', align: 'right' as const,

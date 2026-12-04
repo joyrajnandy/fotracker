@@ -236,29 +236,18 @@ def calculate_pnl(db: Session, user_id: int, financial_year: str) -> dict:
     pnl_records.sort(key=lambda x: x["expiry_date"] or date.min, reverse=True)
     open_positions.sort(key=lambda x: (x["expiry_date"] or date.max, x["symbol"]))
 
-    saved_prices = (
-        db.query(OpenPositionPrice)
-        .filter(OpenPositionPrice.user_id == user_id)
-        .all()
-    )
-    price_map = {(sp.symbol, sp.expiry_date): float(sp.current_price) for sp in saved_prices}
-
-    # Auto-fetch live/BhavCopy LTP for any open positions without a saved price
-    missing_syms = [
-        p["symbol"] for p in open_positions if (p["symbol"], p["expiry_date"]) not in price_map
-    ]
+    # Auto-fetch live/BhavCopy LTP from NSE for all open positions
+    open_syms = [p["symbol"] for p in open_positions]
     auto_prices: dict[str, float] = {}
-    if missing_syms:
+    if open_syms:
         try:
             from app.api.v1.market import get_fo_ltp_map_sync
-            auto_prices = get_fo_ltp_map_sync(missing_syms)
+            auto_prices = get_fo_ltp_map_sync(open_syms)
         except Exception:
             auto_prices = {}
 
     for p in open_positions:
-        cp = price_map.get((p["symbol"], p["expiry_date"]))
-        if cp is None:
-            cp = auto_prices.get(p["symbol"])
+        cp = auto_prices.get(p["symbol"])
         if cp is not None:
             p["current_price"] = round(cp, 2)
             p["current_value"] = round(cp * p["net_qty"], 2)
@@ -307,6 +296,33 @@ def calculate_period_pnl(
         brokerage = round(custom_total_brokerage * (len(period) / total_trades_count), 2)
     else:
         brokerage = calculate_zerodha_charges(period, per_order_fee)
+    return round(gross - brokerage, 2)
+
+
+def calculate_weekly_expiry_pnl(
+    trades: list,
+    week_start: date,
+    week_end: date,
+    per_order_fee: float = 20.0,
+    custom_total_brokerage: Optional[float] = None,
+    total_trades_count: int = 0,
+) -> float:
+    """
+    Weekly P&L grouped by contract expiry_date falling within [week_start, week_end]
+    (e.g. all NIFTY 1st Dec expiry + SENSEX 3rd Dec expiry -> week ending 3rd Dec Thursday).
+    """
+    expiry_trades = [
+        t for t in trades
+        if week_start <= (t.expiry_date or t.trade_date) <= week_end
+    ]
+    if not expiry_trades:
+        return 0.0
+    realized_by_expiry, _ = _split_contract_realized_and_open(expiry_trades, date.today())
+    gross = sum(grp["gross_pnl"] for grp in realized_by_expiry.values())
+    if custom_total_brokerage is not None and total_trades_count > 0:
+        brokerage = round(custom_total_brokerage * (len(expiry_trades) / total_trades_count), 2)
+    else:
+        brokerage = calculate_zerodha_charges(expiry_trades, per_order_fee)
     return round(gross - brokerage, 2)
 
 

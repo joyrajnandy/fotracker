@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Header, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Header, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 import httpx
@@ -24,7 +24,7 @@ from app.utils.financial_year import get_current_financial_year
 router = APIRouter(prefix="/market", tags=["Market"])
 
 _cache: dict = {"data": None, "ts": 0.0}
-_CACHE_TTL = 15  # seconds
+_CACHE_TTL = 5  # seconds
 
 # NSE BhavCopy GSec & FO caches
 _gsec_cache: dict = {"by_key": {}, "list": [], "trade_date": None, "ts": 0.0}
@@ -35,6 +35,7 @@ _FO_TTL = 900  # 15 minutes
 # Webhook-pushed live overrides & SSE subscriber queues
 _webhook_quotes: dict[str, dict] = {}
 _sse_subscribers: set[asyncio.Queue] = set()
+_ws_clients: set[WebSocket] = set()
 
 _HEADERS = {
     "User-Agent": (
@@ -378,19 +379,63 @@ async def resolve_live_ltp(
 
 # ─────────────────────────── Endpoints ────────────────────────────────────────
 
+async def _fetch_gift_nifty_quote(client: httpx.AsyncClient) -> dict:
+    """Fetch live GIFT NIFTY futures quote from giftnifty.org."""
+    try:
+        resp = await client.get(
+            "https://www.giftnifty.org/",
+            headers={"User-Agent": _HEADERS["User-Agent"]},
+            follow_redirects=True,
+            timeout=6.0,
+        )
+        resp.raise_for_status()
+        clean = re.sub(r"<[^>]+>", " ", resp.text)
+        m = re.search(r"Gift\s+Nifty\s+([\d,]+\.\d{2})\s+([+-]?\d+\.\d+)%", clean, re.IGNORECASE)
+        if m:
+            price = float(m.group(1).replace(",", ""))
+            change_pct = float(m.group(2))
+            prev_close = price / (1.0 + change_pct / 100.0) if (1.0 + change_pct / 100.0) != 0 else price
+            change = round(price - prev_close, 2)
+            return {
+                "symbol": "GIFT NIFTY",
+                "price": round(price, 2),
+                "prev_close": round(prev_close, 2),
+                "day_high": round(price, 2),
+                "day_low": round(price, 2),
+                "change": change,
+                "change_pct": round(change_pct, 2),
+                "market_state": "REGULAR",
+                "live": True,
+            }
+    except Exception:
+        pass
+    return {
+        "symbol": "GIFT NIFTY",
+        "price": None,
+        "prev_close": None,
+        "day_high": None,
+        "day_low": None,
+        "change": None,
+        "change_pct": None,
+        "market_state": "UNAVAILABLE",
+        "live": False,
+    }
+
+
 async def _get_cached_indices() -> dict:
     now = time.time()
     if _cache["data"] is not None and (now - _cache["ts"]) < _CACHE_TTL:
         return _cache["data"]
 
     async with httpx.AsyncClient() as client:
-        nifty, sensex = await asyncio.gather(
+        nifty, sensex, gift_nifty = await asyncio.gather(
             _fetch_yahoo_quote(client, "^NSEI", "NIFTY 50"),
             _fetch_yahoo_quote(client, "^BSESN", "SENSEX"),
+            _fetch_gift_nifty_quote(client),
         )
 
-    payload = {"indices": [nifty, sensex], "updated_at": int(now)}
-    if nifty["live"] or sensex["live"]:
+    payload = {"indices": [nifty, sensex, gift_nifty], "updated_at": int(now)}
+    if nifty["live"] or sensex["live"] or gift_nifty["live"]:
         _cache["data"] = payload
         _cache["ts"] = now
     return payload
@@ -433,6 +478,31 @@ async def stream_market_indices(token: str = Query(...)):
             _sse_subscribers.discard(queue)
 
     return StreamingResponse(event_generator(), media_type="text/event-stream")
+
+
+@router.websocket("/ws")
+async def websocket_market_indices(websocket: WebSocket, token: str = Query(...)):
+    """WebSocket stream for live NIFTY 50, SENSEX, and GIFT NIFTY running market values."""
+    payload = decode_token(token)
+    if not payload or payload.get("type") != "access":
+        await websocket.close(code=1008)
+        return
+
+    await websocket.accept()
+    _ws_clients.add(websocket)
+    try:
+        initial = await _get_cached_indices()
+        await websocket.send_json(initial)
+        while True:
+            await asyncio.sleep(5)
+            latest = await _get_cached_indices()
+            await websocket.send_json(latest)
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        pass
+    finally:
+        _ws_clients.discard(websocket)
 
 
 class WebhookPricePayload(BaseModel):

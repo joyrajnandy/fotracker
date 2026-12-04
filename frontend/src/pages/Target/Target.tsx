@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import {
   Row, Col, Card, Progress, Statistic, Select, Button, Switch, Grid,
-  Typography, Space, Tag, Spin, Tooltip, message, Tabs, Table, Badge, Alert,
+  Typography, Space, Tag, Spin, Tooltip, message, Tabs, Table, Badge, Alert, Pagination,
 } from 'antd'
 import {
   CheckCircleOutlined, CloseCircleOutlined, ReloadOutlined,
@@ -136,6 +136,19 @@ function PeriodTable({
   const screens = useBreakpoint()
   const isMobile = !screens.md
   const [showAnalysis, setShowAnalysis] = useState(false)
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(5)
+
+  useEffect(() => {
+    if (!isWeekly || rows.length === 0) {
+      setPage(1)
+      return
+    }
+    const todayIso = new Date().toISOString().slice(0, 10)
+    const curIdx = rows.findIndex((r) => !r.is_future && r.end >= todayIso)
+    const targetIdx = curIdx >= 0 ? curIdx : Math.max(0, rows.filter((r) => !r.is_future).length - 1)
+    setPage(Math.floor(targetIdx / pageSize) + 1)
+  }, [rows, isWeekly, pageSize])
 
   const isRowGreen = (row: PeriodRow) => !row.is_future && (row.achieved || row.target === 0)
 
@@ -248,78 +261,100 @@ function PeriodTable({
       </div>
 
       {isMobile ? (
-        <Space direction="vertical" style={{ width: '100%' }} size={10}>
-          {rows.map((row) => {
-            const green = isRowGreen(row)
-            const displayPct = row.target === 0 && !row.is_future ? 100 : row.pct
-            return (
-              <Card
-                key={row.label}
-                size="small"
-                style={{
-                  borderRadius: 10,
-                  borderColor: green ? '#bbf7d0' : row.is_future ? '#e2e8f0' : '#fecaca',
-                  background: green ? '#f0fdf4' : '#ffffff',
-                  opacity: row.is_future ? 0.7 : 1,
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, marginBottom: 8 }}>
-                  <Text strong style={{ fontSize: 13 }}>{row.label}</Text>
-                  {row.is_future ? (
-                    <Tag color="default">Future</Tag>
-                  ) : row.target === 0 ? (
-                    <Tag icon={<CheckCircleOutlined />} color="success">Zero Target</Tag>
-                  ) : row.achieved ? (
-                    <Tag icon={<CheckCircleOutlined />} color="success">Done</Tag>
-                  ) : (
-                    <Tag icon={<CloseCircleOutlined />} color="error">Pending</Tag>
-                  )}
-                </div>
-                <Row gutter={[8, 6]} style={{ fontSize: 12, marginBottom: 8 }}>
-                  <Col span={8}>
-                    <Text type="secondary" style={{ display: 'block', fontSize: 11 }}>Capital</Text>
-                    <Text>{fmt(row.capital_base)}</Text>
-                  </Col>
-                  <Col span={8}>
-                    <Text type="secondary" style={{ display: 'block', fontSize: 11 }}>Target</Text>
-                    <Text>{fmt(row.target)}</Text>
-                  </Col>
-                  <Col span={8}>
-                    <Text type="secondary" style={{ display: 'block', fontSize: 11 }}>P&amp;L</Text>
+        <>
+          <Space direction="vertical" style={{ width: '100%' }} size={10}>
+            {(isWeekly ? rows.slice((page - 1) * pageSize, page * pageSize) : rows).map((row) => {
+              const green = isRowGreen(row)
+              const displayPct = row.target === 0 && !row.is_future ? 100 : row.pct
+              return (
+                <Card
+                  key={row.label}
+                  size="small"
+                  style={{
+                    borderRadius: 10,
+                    borderColor: green ? '#bbf7d0' : row.is_future ? '#e2e8f0' : '#fecaca',
+                    background: green ? '#f0fdf4' : '#ffffff',
+                    opacity: row.is_future ? 0.7 : 1,
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, marginBottom: 8 }}>
+                    <Text strong style={{ fontSize: 13 }}>{row.label}</Text>
                     {row.is_future ? (
-                      <Text type="secondary">—</Text>
+                      <Tag color="default">Future</Tag>
+                    ) : row.target === 0 ? (
+                      <Tag icon={<CheckCircleOutlined />} color="success">Zero Target</Tag>
+                    ) : row.achieved ? (
+                      <Tag icon={<CheckCircleOutlined />} color="success">Done</Tag>
                     ) : (
-                      <Text strong style={{ color: row.pnl >= 0 ? '#10b981' : '#ef4444' }}>
-                        {row.pnl >= 0 ? '+' : '-'}{fmt(row.pnl)}
-                      </Text>
+                      <Tag icon={<CloseCircleOutlined />} color="error">Pending</Tag>
                     )}
-                  </Col>
-                </Row>
-                {!row.is_future && (
-                  <Progress
-                    percent={Math.min(Math.abs(displayPct), 100)}
-                    strokeColor={green ? '#10b981' : row.pnl < 0 ? '#ef4444' : '#4361ee'}
-                    trailColor="#e2e8f0"
-                    format={() => `${displayPct.toFixed(1)}%`}
-                    size="small"
-                  />
-                )}
-                {isWeekly && showAnalysis && !row.is_future && !green && row.miss_analysis && (
-                  <div style={{ marginTop: 10 }}>
-                    <MissAnalysisBox row={row} />
                   </div>
-                )}
-              </Card>
-            )
-          })}
-        </Space>
+                  <Row gutter={[8, 6]} style={{ fontSize: 12, marginBottom: 8 }}>
+                    <Col span={8}>
+                      <Text type="secondary" style={{ display: 'block', fontSize: 11 }}>Capital</Text>
+                      <Text>{fmt(row.capital_base)}</Text>
+                    </Col>
+                    <Col span={8}>
+                      <Text type="secondary" style={{ display: 'block', fontSize: 11 }}>Target</Text>
+                      <Text>{fmt(row.target)}</Text>
+                    </Col>
+                    <Col span={8}>
+                      <Text type="secondary" style={{ display: 'block', fontSize: 11 }}>P&amp;L</Text>
+                      {row.is_future ? (
+                        <Text type="secondary">—</Text>
+                      ) : (
+                        <Text strong style={{ color: row.pnl >= 0 ? '#10b981' : '#ef4444' }}>
+                          {row.pnl >= 0 ? '+' : '-'}{fmt(row.pnl)}
+                        </Text>
+                      )}
+                    </Col>
+                  </Row>
+                  {!row.is_future && (
+                    <Progress
+                      percent={Math.min(Math.abs(displayPct), 100)}
+                      strokeColor={green ? '#10b981' : row.pnl < 0 ? '#ef4444' : '#4361ee'}
+                      trailColor="#e2e8f0"
+                      format={() => `${displayPct.toFixed(1)}%`}
+                      size="small"
+                    />
+                  )}
+                  {isWeekly && showAnalysis && !row.is_future && !green && row.miss_analysis && (
+                    <div style={{ marginTop: 10 }}>
+                      <MissAnalysisBox row={row} />
+                    </div>
+                  )}
+                </Card>
+              )
+            })}
+          </Space>
+          {isWeekly && rows.length > pageSize && (
+            <div style={{ marginTop: 12, textAlign: 'center' }}>
+              <Pagination
+                size="small"
+                current={page}
+                pageSize={pageSize}
+                total={rows.length}
+                showSizeChanger
+                pageSizeOptions={['5', '10', '20', '53']}
+                onChange={(p, ps) => { setPage(p); setPageSize(ps) }}
+              />
+            </div>
+          )}
+        </>
       ) : (
         <Table
           dataSource={rows}
           columns={columns}
           rowKey="label"
           size="small"
-          pagination={false}
+          pagination={isWeekly ? {
+            current: page,
+            pageSize,
+            showSizeChanger: true,
+            pageSizeOptions: ['5', '10', '20', '53'],
+            onChange: (p, ps) => { setPage(p); setPageSize(ps) },
+            showTotal: (tot, range) => `${range[0]}-${range[1]} of ${tot} weeks`,
+          } : false}
           rowClassName={(row) => row.is_future ? 'row-future' : isRowGreen(row) ? 'row-achieved' : ''}
           expandable={isWeekly ? {
             expandedRowKeys: missedWeekKeys,
@@ -380,14 +415,6 @@ export default function TargetPage() {
   const activeQ = a?.all_quarters.find((q) => q.label === selectedQuarter)
   const activeM = a?.all_months.find((m) => m.label === selectedMonth)
   const activeW = a?.all_weeks.find((w) => w.label === selectedWeek)
-
-  // Show only the 5 most recent elapsed/current weeks in All Periods Breakdown
-  const visibleWeeks = a
-    ? (() => {
-        const elapsed = a.all_weeks.filter((w) => !w.is_future)
-        return elapsed.length >= 5 ? elapsed.slice(-5) : a.all_weeks.slice(0, 5)
-      })()
-    : []
 
   return (
     <Spin spinning={loading}>
@@ -523,11 +550,11 @@ export default function TargetPage() {
               key: 'weeks',
               label: (
                 <Space>
-                  <CalendarOutlined />Weeks (Last 5)
-                  {a && <Tag color="blue">{visibleWeeks.filter((w) => !w.is_future && (w.achieved || w.target === 0)).length}/{visibleWeeks.filter((w) => !w.is_future).length}</Tag>}
+                  <CalendarOutlined />Weeks
+                  {a && <Tag color="blue">{a.all_weeks.filter((w) => !w.is_future && (w.achieved || w.target === 0)).length}/{a.all_weeks.filter((w) => !w.is_future).length}</Tag>}
                 </Space>
               ),
-              children: a ? <PeriodTable rows={visibleWeeks} label="Week" isWeekly /> : null,
+              children: a ? <PeriodTable rows={a.all_weeks} label="Week" isWeekly /> : null,
             },
           ]}
         />

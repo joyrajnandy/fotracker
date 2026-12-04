@@ -7,6 +7,7 @@ from app.models.broker_cash import BrokerCash
 from app.models.trade import Trade
 from app.services.pnl_service import (
     calculate_period_pnl,
+    calculate_weekly_expiry_pnl,
     calculate_zerodha_charges,
     get_or_create_brokerage_setting,
     _split_contract_realized_and_open,
@@ -136,9 +137,13 @@ def _analyze_missed_week(
     custom_total: float | None,
     total_trades_count: int,
     today: date,
+    cal_start: date | None = None,
+    cal_end: date | None = None,
 ) -> dict:
-    """Diagnose why a particular week's target was not met."""
-    period_trades = [t for t in all_trades if w_start <= t.trade_date <= effective_end]
+    """Diagnose why a particular week's target was not met (grouped by expiry within the week)."""
+    exp_s = cal_start or w_start
+    exp_e = cal_end or effective_end
+    period_trades = [t for t in all_trades if exp_s <= (t.expiry_date or t.trade_date) <= exp_e]
     shortfall = round(max(0.0, w_tgt - net_pnl), 2)
 
     if not period_trades:
@@ -351,13 +356,13 @@ def get_target_achievement(db: Session, user_id: int, financial_year: str) -> di
             "is_future": m_start > today,
         })
 
-    # ── Weeks (pro-rata by deposit date & remaining days; trading dates skip market holidays) ──
+    # ── Weeks (pro-rata by deposit date & remaining days; P&L grouped by expiry in week) ──
     weeks = []
     for label, w_start, w_end, cal_start, cal_end in _all_weeks_with_cal_in_fy(financial_year):
         w_tgt, cap = _pro_rata_target(cash_entries, cal_start, cal_end, fy_start, total_fy_days)
         effective_end = min(w_end, today)
         is_future = w_start > today
-        pnl = calculate_period_pnl(all_trades, w_start, effective_end, 20.0, custom_total, total_trades_count) if not is_future else 0.0
+        pnl = calculate_weekly_expiry_pnl(all_trades, cal_start, cal_end, 20.0, custom_total, total_trades_count) if not is_future else 0.0
         if is_future:
             w_achieved = False
             w_pct = 0.0
@@ -371,7 +376,8 @@ def get_target_achievement(db: Session, user_id: int, financial_year: str) -> di
         miss_analysis = None
         if not is_future and not w_achieved:
             miss_analysis = _analyze_missed_week(
-                all_trades, w_start, effective_end, w_tgt, pnl, custom_total, total_trades_count, today
+                all_trades, w_start, effective_end, w_tgt, pnl, custom_total, total_trades_count, today,
+                cal_start=cal_start, cal_end=cal_end,
             )
 
         weeks.append({

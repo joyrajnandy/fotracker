@@ -84,23 +84,41 @@ export default function HomePage() {
 
   useEffect(() => {
     const token = useAuthStore.getState().accessToken
-    if (token && typeof EventSource !== 'undefined') {
-      const es = new EventSource(`/api/v1/market/stream?token=${encodeURIComponent(token)}`)
-      es.onmessage = (ev) => {
+    let ws: WebSocket | null = null
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null
+    let closedByCleanup = false
+
+    const connectWs = () => {
+      if (!token || typeof WebSocket === 'undefined') {
+        fetchMarket()
+        return
+      }
+      const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+      const wsUrl = `${wsProto}//${window.location.host}/api/v1/market/ws?token=${encodeURIComponent(token)}`
+      ws = new WebSocket(wsUrl)
+      ws.onmessage = (ev) => {
         try {
           const parsed = JSON.parse(ev.data)
           if (parsed?.indices) setIndices(parsed.indices)
         } catch { /* ignore */ }
       }
-      es.onerror = () => {
-        es.close()
-        fetchMarket()
+      ws.onerror = () => {
+        ws?.close()
       }
-      return () => es.close()
+      ws.onclose = () => {
+        if (!closedByCleanup) {
+          fetchMarket()
+          reconnectTimer = setTimeout(connectWs, 10000)
+        }
+      }
     }
-    fetchMarket()
-    const timer = setInterval(fetchMarket, 30000)
-    return () => clearInterval(timer)
+
+    connectWs()
+    return () => {
+      closedByCleanup = true
+      if (reconnectTimer) clearTimeout(reconnectTimer)
+      ws?.close()
+    }
   }, [fetchMarket])
 
   useEffect(() => {
@@ -530,14 +548,15 @@ export default function HomePage() {
               <Text strong style={{ color: '#f8fafc', fontSize: 13, letterSpacing: '0.05em' }}>
                 LIVE MARKET PULSE
               </Text>
-              <Tag color="cyan" style={{ margin: 0, fontSize: 11 }}>NSE / BSE</Tag>
+              <Tag color="cyan" style={{ margin: 0, fontSize: 11 }}>NSE / BSE • GIFT NIFTY (WS)</Tag>
             </Space>
           </Col>
           <Col flex="auto">
-            <Row gutter={[24, 8]} justify="center">
+            <Row gutter={[16, 8]} justify="center">
               {(indices.length > 0 ? indices : [
                 { symbol: 'NIFTY 50', price: null, change: null, change_pct: null, market_state: 'LOADING', live: false },
                 { symbol: 'SENSEX', price: null, change: null, change_pct: null, market_state: 'LOADING', live: false },
+                { symbol: 'GIFT NIFTY', price: null, change: null, change_pct: null, market_state: 'LOADING', live: false },
               ]).map((idx) => {
                 const isUp = (idx.change ?? 0) >= 0
                 return (
