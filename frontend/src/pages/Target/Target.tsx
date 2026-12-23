@@ -8,10 +8,6 @@ import {
   CalendarOutlined, AimOutlined, ClockCircleOutlined, BankOutlined,
   BulbOutlined,
 } from '@ant-design/icons'
-import {
-  ResponsiveContainer, BarChart, Bar, XAxis, YAxis,
-  Tooltip as RechartsTooltip, Legend, CartesianGrid, ReferenceLine,
-} from 'recharts'
 import { targetApi, homeApi } from '@/services/api'
 import type { TargetAchievement, PeriodRow } from '@/types'
 
@@ -21,6 +17,99 @@ const { useBreakpoint } = Grid
 
 function fmt(v: number) {
   return `₹${Math.abs(v).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+}
+
+function SpeedometerGauge({ pct, achieved, actual }: { pct: number; achieved: boolean; actual: number }) {
+  const clamped = Math.max(0, Math.min(pct, 100))
+  const cx = 110
+  const cy = 105
+  const r = 82
+  const startX = cx - r
+  const startY = cy
+  const endX = cx + r
+  const endY = cy
+
+  // Angle from 180 deg (left, 0%) to 0 deg (right, 100%)
+  const angleDeg = 180 - (clamped / 100) * 180
+  const angleRad = (angleDeg * Math.PI) / 180
+  const needleLen = 68
+  const nx = cx + needleLen * Math.cos(angleRad)
+  const ny = cy - needleLen * Math.sin(angleRad)
+
+  const arcLen = Math.PI * r
+  const dashOffset = arcLen * (1 - clamped / 100)
+  const activeColor = achieved ? '#10b981' : actual < 0 ? '#ef4444' : pct >= 50 ? '#3b82f6' : '#f59e0b'
+
+  const ticks = [0, 25, 50, 75, 100]
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%' }}>
+      <svg viewBox="0 0 220 132" style={{ width: '100%', maxWidth: 240, height: 'auto', overflow: 'visible' }}>
+        {/* Background track */}
+        <path
+          d={`M ${startX} ${startY} A ${r} ${r} 0 0 1 ${endX} ${endY}`}
+          fill="none"
+          stroke="#e2e8f0"
+          strokeWidth={14}
+          strokeLinecap="round"
+        />
+        {/* Colored progress arc */}
+        <path
+          d={`M ${startX} ${startY} A ${r} ${r} 0 0 1 ${endX} ${endY}`}
+          fill="none"
+          stroke={activeColor}
+          strokeWidth={14}
+          strokeLinecap="round"
+          strokeDasharray={arcLen}
+          strokeDashoffset={dashOffset}
+          style={{ transition: 'stroke-dashoffset 0.5s ease, stroke 0.3s ease' }}
+        />
+        {/* Tick labels */}
+        {ticks.map((t) => {
+          const rad = ((180 - (t / 100) * 180) * Math.PI) / 180
+          const tx = cx + (r + 17) * Math.cos(rad)
+          const ty = cy - (r + 17) * Math.sin(rad)
+          return (
+            <text
+              key={t}
+              x={tx}
+              y={ty + 3}
+              textAnchor="middle"
+              fontSize="9"
+              fill="#64748b"
+              fontWeight="600"
+            >
+              {t}%
+            </text>
+          )
+        })}
+        {/* Needle */}
+        <line
+          x1={cx}
+          y1={cy}
+          x2={nx}
+          y2={ny}
+          stroke="#0f172a"
+          strokeWidth={3}
+          strokeLinecap="round"
+          style={{ transition: 'all 0.5s ease' }}
+        />
+        <circle cx={cx} cy={cy} r={6} fill="#0f172a" />
+        <circle cx={cx} cy={cy} r={2.5} fill="#ffffff" />
+        {/* Center value */}
+        <text
+          x={cx}
+          y={cy + 22}
+          textAnchor="middle"
+          fontSize="16"
+          fontWeight="700"
+          fill={activeColor}
+        >
+          {pct.toFixed(1)}%
+        </text>
+      </svg>
+    </div>
+  )
 }
 
 function TargetCard({
@@ -35,8 +124,6 @@ function TargetCard({
   pct: number
   icon: React.ReactNode
 }) {
-  const clampedPct = Math.min(Math.abs(pct), 100)
-  const strokeColor = achieved ? '#10b981' : actual >= 0 ? '#4361ee' : '#ef4444'
   return (
     <Card
       className={`enterprise-card ${achieved ? 'target-card-achieved' : 'target-card-pending'}`}
@@ -57,13 +144,12 @@ function TargetCard({
         </Tooltip>
       )}
     >
-      <Row gutter={[0, 14]}>
+      <Row gutter={[0, 12]}>
         <Col span={24}>
           <Tooltip title={`${pct.toFixed(1)}% of target achieved`}>
-            <Progress
-              percent={clampedPct} strokeColor={strokeColor} trailColor="#f1f5f9"
-              format={() => `${pct.toFixed(1)}%`} strokeWidth={10}
-            />
+            <div>
+              <SpeedometerGauge pct={pct} achieved={achieved} actual={actual} />
+            </div>
           </Tooltip>
         </Col>
         <Col span={12}>
@@ -524,41 +610,6 @@ export default function TargetPage() {
           />
         </Col>
       </Row>
-
-      {/* Target vs Achieved P&L Comparison Graph */}
-      {a && (
-        <Card
-          className="enterprise-card"
-          title="Target vs Achieved P&L (Yearly, Selected Quarter, Month & Week)"
-          style={{ marginBottom: 24 }}
-        >
-          <ResponsiveContainer width="100%" height={300}>
-            <BarChart
-              data={[
-                { period: 'Yearly Target', Target: a.yearly_target, Achieved: a.yearly_pnl },
-                { period: 'Selected Quarter', Target: activeQ?.target ?? 0, Achieved: activeQ?.pnl ?? 0 },
-                { period: 'Selected Month', Target: activeM?.target ?? 0, Achieved: activeM?.pnl ?? 0 },
-                { period: 'Selected Week', Target: activeW?.target ?? 0, Achieved: activeW?.pnl ?? 0 },
-              ]}
-              margin={{ top: 10, right: 20, left: 10, bottom: 5 }}
-            >
-              <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-              <XAxis dataKey="period" tick={{ fontSize: 12 }} />
-              <YAxis tickFormatter={(v) => `₹${(Number(v) / 1000).toFixed(0)}k`} tick={{ fontSize: 12 }} />
-              <ReferenceLine y={0} stroke="#64748b" />
-              <RechartsTooltip
-                formatter={(value: number, name: string) => [
-                  `₹${Number(value).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
-                  name,
-                ]}
-              />
-              <Legend />
-              <Bar dataKey="Target" name="Target (10% p.a.)" fill="#4361ee" radius={[6, 6, 0, 0]} />
-              <Bar dataKey="Achieved" name="Achieved P&L" fill="#10b981" radius={[6, 6, 0, 0]} />
-            </BarChart>
-          </ResponsiveContainer>
-        </Card>
-      )}
 
       {/* Full Period Breakdowns */}
       <Card className="enterprise-card" title="All Periods Breakdown (Date-Based Cash Capital)">
