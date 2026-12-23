@@ -8,6 +8,10 @@ import {
   CalendarOutlined, AimOutlined, ClockCircleOutlined, BankOutlined,
   BulbOutlined,
 } from '@ant-design/icons'
+import {
+  ResponsiveContainer, BarChart, Bar, XAxis, YAxis,
+  Tooltip as RechartsTooltip, Legend, CartesianGrid, ReferenceLine,
+} from 'recharts'
 import { targetApi, homeApi } from '@/services/api'
 import type { TargetAchievement, PeriodRow } from '@/types'
 
@@ -520,6 +524,41 @@ export default function TargetPage() {
           />
         </Col>
       </Row>
+
+      {/* Target vs Achieved P&L Comparison Graph */}
+      {a && (
+        <Card
+          className="enterprise-card"
+          title="Target vs Achieved P&L (Yearly, Selected Quarter, Month & Week)"
+          style={{ marginBottom: 24 }}
+        >
+          <ResponsiveContainer width="100%" height={300}>
+            <BarChart
+              data={[
+                { period: 'Yearly Target', Target: a.yearly_target, Achieved: a.yearly_pnl },
+                { period: 'Selected Quarter', Target: activeQ?.target ?? 0, Achieved: activeQ?.pnl ?? 0 },
+                { period: 'Selected Month', Target: activeM?.target ?? 0, Achieved: activeM?.pnl ?? 0 },
+                { period: 'Selected Week', Target: activeW?.target ?? 0, Achieved: activeW?.pnl ?? 0 },
+              ]}
+              margin={{ top: 10, right: 20, left: 10, bottom: 5 }}
+            >
+              <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+              <XAxis dataKey="period" tick={{ fontSize: 12 }} />
+              <YAxis tickFormatter={(v) => `₹${(Number(v) / 1000).toFixed(0)}k`} tick={{ fontSize: 12 }} />
+              <ReferenceLine y={0} stroke="#64748b" />
+              <RechartsTooltip
+                formatter={(value: number, name: string) => [
+                  `₹${Number(value).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+                  name,
+                ]}
+              />
+              <Legend />
+              <Bar dataKey="Target" name="Target (10% p.a.)" fill="#4361ee" radius={[6, 6, 0, 0]} />
+              <Bar dataKey="Achieved" name="Achieved P&L" fill="#10b981" radius={[6, 6, 0, 0]} />
+            </BarChart>
+          </ResponsiveContainer>
+        </Card>
+      )}
 
       {/* Full Period Breakdowns */}
       <Card className="enterprise-card" title="All Periods Breakdown (Date-Based Cash Capital)">

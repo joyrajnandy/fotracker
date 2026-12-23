@@ -20,16 +20,14 @@ def _is_futures_symbol(symbol: str) -> bool:
     return sym.endswith("FUT") or ("FUT" in sym and not (sym.endswith("CE") or sym.endswith("PE")))
 
 
-def calculate_zerodha_charges(trades: list, brokerage_per_order: float = 20.0) -> float:
-    """
-    Calculate Zerodha standard F&O brokerage + statutory charges:
-    - Options: Rs 20/order, STT 0.1% on sell, Exch 0.03503% (NSE) / 0.0325% (BSE),
-      IPFT Rs 50/cr (NSE), SEBI Rs 10/cr, Stamp 0.003% on buy, GST 18% on (Brok+Exch+IPFT+SEBI).
-    - Futures: min(0.03%, Rs 20)/order, STT 0.02% on sell, Exch 0.00173% (NSE) / 0% (BSE),
-      IPFT Rs 10/cr (NSE), SEBI Rs 10/cr, Stamp 0.002% on buy, GST 18% on (Brok+Exch+IPFT+SEBI).
-    """
+def calculate_zerodha_charges_detailed(trades: list, brokerage_per_order: float = 20.0) -> dict:
+    """Return Zerodha standard F&O charges and component-level breakdown."""
     if not trades:
-        return 0.0
+        return {
+            "orders_count": 0, "base_brokerage": 0.0, "stt": 0.0,
+            "exchange_txn": 0.0, "ipft": 0.0, "sebi": 0.0,
+            "stamp_duty": 0.0, "gst": 0.0, "total": 0.0,
+        }
 
     order_groups: dict = defaultdict(list)
     for idx, t in enumerate(trades):
@@ -72,7 +70,29 @@ def calculate_zerodha_charges(trades: list, brokerage_per_order: float = 20.0) -
         sebi += val * 0.000001
 
     gst = 0.18 * (brokerage + exch_charge + ipft + sebi)
-    return round(brokerage + stt + exch_charge + ipft + sebi + stamp + gst, 2)
+    total = round(brokerage + stt + exch_charge + ipft + sebi + stamp + gst, 2)
+    return {
+        "orders_count": len(order_groups),
+        "base_brokerage": round(brokerage, 2),
+        "stt": round(stt, 2),
+        "exchange_txn": round(exch_charge, 2),
+        "ipft": round(ipft, 2),
+        "sebi": round(sebi, 2),
+        "stamp_duty": round(stamp, 2),
+        "gst": round(gst, 2),
+        "total": total,
+    }
+
+
+def calculate_zerodha_charges(trades: list, brokerage_per_order: float = 20.0) -> float:
+    """
+    Calculate Zerodha standard F&O brokerage + statutory charges:
+    - Options: Rs 20/order, STT 0.15% on sell, Exch 0.03503% (NSE) / 0.0325% (BSE),
+      IPFT Rs 50/cr (NSE), SEBI Rs 10/cr, Stamp 0.003% on buy, GST 18% on (Brok+Exch+IPFT+SEBI).
+    - Futures: min(0.03%, Rs 20)/order, STT 0.05% on sell, Exch 0.00173% (NSE) / 0% (BSE),
+      IPFT Rs 10/cr (NSE), SEBI Rs 10/cr, Stamp 0.002% on buy, GST 18% on (Brok+Exch+IPFT+SEBI).
+    """
+    return calculate_zerodha_charges_detailed(trades, brokerage_per_order)["total"]
 
 
 def get_or_create_brokerage_setting(db: Session, user_id: int, financial_year: str) -> BrokerageSetting:
@@ -168,6 +188,7 @@ def _split_contract_realized_and_open(trades: list, today: date):
             open_positions.append({
                 "symbol": symbol,
                 "symbol_base": _get_symbol_base(symbol),
+                "exchange": all_t[0].exchange if all_t else "NSE",
                 "expiry_date": expiry_date,
                 "net_qty": round(net_qty, 4),
                 "avg_price": round(open_avg, 2),
@@ -189,7 +210,8 @@ def calculate_pnl(db: Session, user_id: int, financial_year: str) -> dict:
     total_trades = len(trades)
 
     # Calculate exact Zerodha standard charges (Rs 20/order + STT + Exch + IPFT + SEBI + Stamp + 18% GST)
-    calculated_brokerage = calculate_zerodha_charges(trades, per_order_fee)
+    charge_details = calculate_zerodha_charges_detailed(trades, per_order_fee)
+    calculated_brokerage = charge_details["total"]
     is_custom = setting.custom_total_brokerage is not None
     total_brokerage = round(float(setting.custom_total_brokerage), 2) if is_custom else calculated_brokerage
 
@@ -236,18 +258,27 @@ def calculate_pnl(db: Session, user_id: int, financial_year: str) -> dict:
     pnl_records.sort(key=lambda x: x["expiry_date"] or date.min, reverse=True)
     open_positions.sort(key=lambda x: (x["expiry_date"] or date.max, x["symbol"]))
 
-    # Auto-fetch live/BhavCopy LTP from NSE for all open positions
-    open_syms = [p["symbol"] for p in open_positions]
+    # Auto-fetch live LTP: 1) User's FYERS API (if configured), 2) NSE F&O BhavCopy fallback
     auto_prices: dict[str, float] = {}
-    if open_syms:
+    if open_positions:
         try:
-            from app.api.v1.market import get_fo_ltp_map_sync
-            auto_prices = get_fo_ltp_map_sync(open_syms)
+            from app.services.fyers_service import fetch_fyers_quotes_sync, to_fyers_symbol
+            fyers_syms = [to_fyers_symbol(p["symbol"], p.get("exchange")) for p in open_positions]
+            auto_prices = fetch_fyers_quotes_sync(db, user_id, fyers_syms)
         except Exception:
             auto_prices = {}
 
+        missing = [p for p in open_positions if p["symbol"].upper() not in auto_prices and p["symbol"] not in auto_prices]
+        if missing:
+            try:
+                from app.api.v1.market import get_fo_ltp_map_sync
+                bhav_prices = get_fo_ltp_map_sync([p["symbol"] for p in missing], open_positions=missing)
+                auto_prices.update(bhav_prices)
+            except Exception:
+                pass
+
     for p in open_positions:
-        cp = auto_prices.get(p["symbol"])
+        cp = auto_prices.get(p["symbol"]) or auto_prices.get(p["symbol"].upper())
         if cp is not None:
             p["current_price"] = round(cp, 2)
             p["current_value"] = round(cp * p["net_qty"], 2)
@@ -275,6 +306,7 @@ def calculate_pnl(db: Session, user_id: int, financial_year: str) -> dict:
         "by_expiry": pnl_records,
         "open_positions": open_positions,
         "total_unrealised_pnl": total_unrealised,
+        "brokerage_breakdown": {k: v for k, v in charge_details.items() if k != "total"},
     }
 
 

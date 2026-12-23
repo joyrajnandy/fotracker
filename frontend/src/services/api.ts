@@ -127,3 +127,20 @@ export const aiApi = {
   getInsights: (fy?: string) => api.get('/ai/insights', { params: { financial_year: fy } }),
   getMarketBot: (fy?: string) => api.get('/ai/market-bot', { params: { financial_year: fy } }),
 }
+
+// ── API Configuration ────────────────────────────────────────────────────────
+export const apiConfigApi = {
+  getConfig: () => api.get('/api-config'),
+  saveConfig: (data: {
+    provider?: string
+    api_domain: string
+    app_id?: string
+    secret_key?: string
+    redirect_uri?: string
+    access_token?: string
+    is_active?: boolean
+  }) => api.put('/api-config', data),
+  getFyersAuthUrl: () => api.get('/api-config/fyers-auth-url'),
+  exchangeFyersCode: (auth_code: string) => api.post('/api-config/fyers-token', { auth_code }),
+  testConnection: () => api.post('/api-config/test'),
+}

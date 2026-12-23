@@ -29,6 +29,17 @@ class OpenPosition(BaseModel):
     unrealised_pnl: float   # open_value + current_price * net_qty
 
 
+class BrokerageBreakdown(BaseModel):
+    orders_count: int = 0
+    base_brokerage: float = 0.0
+    stt: float = 0.0
+    exchange_txn: float = 0.0
+    ipft: float = 0.0
+    sebi: float = 0.0
+    stamp_duty: float = 0.0
+    gst: float = 0.0
+
+
 class PnLSummary(BaseModel):
     total_profit: float
     total_loss: float
@@ -45,3 +56,4 @@ class PnLSummary(BaseModel):
     by_expiry: List[PnLByExpiry]
     open_positions: List[OpenPosition] = []
     total_unrealised_pnl: float = 0.0
+    brokerage_breakdown: Optional[BrokerageBreakdown] = None

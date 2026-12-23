@@ -149,6 +149,17 @@ export interface OpenPosition {
   unrealised_pnl: number
 }
 
+export interface BrokerageBreakdown {
+  orders_count: number
+  base_brokerage: number
+  stt: number
+  exchange_txn: number
+  ipft: number
+  sebi: number
+  stamp_duty: number
+  gst: number
+}
+
 export interface PnLSummary {
   total_profit: number
   total_loss: number
@@ -165,6 +176,7 @@ export interface PnLSummary {
   by_expiry: PnLByExpiry[]
   open_positions?: OpenPosition[]
   total_unrealised_pnl?: number
+  brokerage_breakdown?: BrokerageBreakdown | null
 }
 
 export interface WeekMissAnalysis {
@@ -255,4 +267,21 @@ export interface WithdrawalCreateResponse {
   entry: WithdrawalItem
   exceeds_last_month_profit: boolean
   warning_message?: string | null
+}
+
+export interface ApiConfig {
+  provider: string
+  api_domain: string
+  app_id: string | null
+  secret_key_masked: string | null
+  redirect_uri: string | null
+  has_access_token: boolean
+  is_active: boolean
+  updated_at?: string | null
+}
+
+export interface ApiTestResult {
+  ok: boolean
+  message: string
+  quotes?: Record<string, number> | null
 }

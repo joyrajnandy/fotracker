@@ -328,6 +328,19 @@ export default function PnLPage() {
             </Text>
           </Col>
         </Row>
+        {summary?.brokerage_breakdown && (
+          <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid #f1f5f9' }}>
+            <Space wrap size={[8, 6]}>
+              <Text type="secondary" style={{ fontSize: 12 }}>Zerodha Breakdown:</Text>
+              <Tag color="blue">{summary.brokerage_breakdown.orders_count} Orders × ₹20 = {fmt(summary.brokerage_breakdown.base_brokerage)}</Tag>
+              <Tag color="geekblue">STT (0.15%): {fmt(summary.brokerage_breakdown.stt)}</Tag>
+              <Tag color="cyan">Exch Txn: {fmt(summary.brokerage_breakdown.exchange_txn)}</Tag>
+              <Tag color="default">IPFT+SEBI: {fmt(summary.brokerage_breakdown.ipft + summary.brokerage_breakdown.sebi)}</Tag>
+              <Tag color="default">Stamp: {fmt(summary.brokerage_breakdown.stamp_duty)}</Tag>
+              <Tag color="purple">18% GST: {fmt(summary.brokerage_breakdown.gst)}</Tag>
+            </Space>
+          </div>
+        )}
       </Card>
 
       {/* Open Positions & Unrealised P&L */}

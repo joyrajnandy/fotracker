@@ -29,7 +29,7 @@ _CACHE_TTL = 5  # seconds
 # NSE BhavCopy GSec & FO caches
 _gsec_cache: dict = {"by_key": {}, "list": [], "trade_date": None, "ts": 0.0}
 _GSEC_TTL = 21600  # 6 hours
-_fo_cache: dict = {"by_symbol": {}, "trade_date": None, "ts": 0.0}
+_fo_cache: dict = {"by_symbol": {}, "by_spec": {}, "trade_date": None, "ts": 0.0}
 _FO_TTL = 900  # 15 minutes
 
 # Webhook-pushed live overrides & SSE subscriber queues
@@ -223,8 +223,29 @@ async def _load_nse_gsec_bhavcopy(client: httpx.AsyncClient) -> dict:
     return _gsec_cache
 
 
-def get_fo_ltp_map_sync(symbols: List[str]) -> dict[str, float]:
-    """Synchronously fetch & cache NSE F&O BhavCopy LTPs for a list of trading symbols."""
+def _parse_option_spec(symbol: str, expiry_date: Optional[date]) -> Optional[tuple]:
+    """Extract (underlying, expiry_iso, strike_float, opt_type) from a Zerodha F&O symbol."""
+    if not expiry_date:
+        return None
+    sym = (symbol or "").strip().upper()
+    m = re.match(r"^([A-Z]+).*?(\d+(?:\.\d+)?)(CE|PE)$", sym)
+    if not m:
+        return None
+    underlying = m.group(1)
+    opt_type = m.group(3)
+    # Strip YY + expiry code (e.g. 26D24, 26DEC, 261224) from the middle digits
+    tail = sym[len(underlying):-2]
+    # Remove leading 2-digit year + month/day code: try matching last 4-6 digits as strike
+    # Better: find where year/month prefix ends
+    sm = re.match(r"^(?:\d{2}(?:[A-Z]{3}|[1-9OND]\d{2}|\d{4}))(\d+(?:\.\d+)?)$", tail)
+    if not sm:
+        return None
+    strike = round(float(sm.group(1)), 2)
+    return (underlying, expiry_date.isoformat(), strike, opt_type)
+
+
+def get_fo_ltp_map_sync(symbols: List[str], open_positions: Optional[List[dict]] = None) -> dict[str, float]:
+    """Synchronously fetch & cache NSE F&O BhavCopy LTPs by FinInstrmNm or (underlying, expiry, strike, opt_type)."""
     if not symbols:
         return {}
     now = time.time()
@@ -241,15 +262,27 @@ def get_fo_ltp_map_sync(symbols: List[str]) -> dict[str, float]:
                     csv_name = zf.namelist()[0]
                     raw_text = zf.read(csv_name).decode("utf-8", errors="ignore")
                 by_symbol: dict[str, float] = {}
+                by_spec: dict[tuple, float] = {}
                 for row in csv.DictReader(io.StringIO(raw_text)):
                     fin_nm = (row.get("FinInstrmNm") or "").strip().upper()
-                    if not fin_nm:
-                        continue
                     lp = float(row.get("LastPric") or row.get("ClsPric") or row.get("SttlmPric") or 0)
-                    if lp > 0:
-                        by_symbol[fin_nm] = round(lp, 2)
+                    if lp <= 0:
+                        continue
+                    lp_r = round(lp, 2)
+                    if fin_nm:
+                        by_symbol[fin_nm] = lp_r
+                    tckr = (row.get("TckrSymb") or "").strip().upper()
+                    xpry = (row.get("XpryDt") or "").strip()
+                    opt = (row.get("OptnTp") or "").strip().upper()
+                    strk_s = row.get("StrkPric")
+                    if tckr and xpry and opt in ("CE", "PE") and strk_s:
+                        try:
+                            by_spec[(tckr, xpry, round(float(strk_s), 2), opt)] = lp_r
+                        except ValueError:
+                            pass
                 if by_symbol:
                     _fo_cache["by_symbol"] = by_symbol
+                    _fo_cache["by_spec"] = by_spec
                     _fo_cache["trade_date"] = dt.isoformat()
                     _fo_cache["ts"] = now
                     break
@@ -257,7 +290,20 @@ def get_fo_ltp_map_sync(symbols: List[str]) -> dict[str, float]:
                 continue
 
     lookup = _fo_cache["by_symbol"]
-    return {s: lookup[s.upper()] for s in symbols if s and s.upper() in lookup}
+    spec_lookup = _fo_cache.get("by_spec") or {}
+    res: dict[str, float] = {}
+    pos_by_sym = {p["symbol"]: p for p in (open_positions or [])}
+    for s in symbols:
+        if not s:
+            continue
+        su = s.upper()
+        if su in lookup:
+            res[s] = lookup[su]
+        elif s in pos_by_sym:
+            spec = _parse_option_spec(s, pos_by_sym[s].get("expiry_date"))
+            if spec and spec in spec_lookup:
+                res[s] = spec_lookup[spec]
+    return res
 
 
 # ─────────────────────────── AMFI Mutual Fund Lookup ──────────────────────────

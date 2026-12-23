@@ -16,6 +16,7 @@ import {
   TeamOutlined,
   BankOutlined,
   WalletOutlined,
+  ApiOutlined,
 } from '@ant-design/icons'
 import { useAuthStore } from '@/store/authStore'
 import { authApi } from '@/services/api'
@@ -33,6 +34,7 @@ const BASE_NAV_ITEMS = [
   { key: '/target',     icon: <AimOutlined />,           label: 'Targets' },
   { key: '/gsec',       icon: <BankOutlined />,          label: 'GSec Bonds' },
   { key: '/withdrawal', icon: <WalletOutlined />,        label: 'Withdrawals' },
+  { key: '/api-config', icon: <ApiOutlined />,           label: 'API Config' },
 ]
 
 export default function AppLayout() {
