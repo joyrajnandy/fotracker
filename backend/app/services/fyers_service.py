@@ -147,12 +147,12 @@ def to_fyers_symbol(symbol: str, exchange: Optional[str] = None) -> str:
     return f"NSE:{sym}"
 
 
-def fetch_fyers_quotes_sync(
+def fetch_fyers_full_quotes_sync(
     db: Session,
     user_id: int,
     fyers_symbols: List[str],
-) -> Dict[str, float]:
-    """Fetch live LTPs from the user's configured FYERS API domain & token."""
+) -> Dict[str, dict]:
+    """Fetch full quote dicts from the user's configured FYERS API domain & token."""
     if not fyers_symbols:
         return {}
     cfg = get_api_config(db, user_id, "fyers")
@@ -171,15 +171,42 @@ def fetch_fyers_quotes_sync(
         if resp.status_code != 200:
             return {}
         body = resp.json()
-        out: Dict[str, float] = {}
+        out: Dict[str, dict] = {}
         for item in body.get("d") or []:
             v = item.get("v") or {}
             n = (item.get("n") or v.get("symbol") or "").upper()
             lp = v.get("lp") or v.get("ltp") or v.get("prev_close_price")
-            if n and lp is not None:
-                out[n] = round(float(lp), 2)
-                if ":" in n:
-                    out[n.split(":", 1)[1]] = round(float(lp), 2)
+            if not n or lp is None:
+                continue
+            price = round(float(lp), 4)
+            prev_c = float(v.get("prev_close_price") or price)
+            high_p = float(v.get("high_price") or price)
+            low_p = float(v.get("low_price") or price)
+            ch = float(v.get("ch") if v.get("ch") is not None else (price - prev_c))
+            chp = float(v.get("chp") if v.get("chp") is not None else ((ch / prev_c) * 100 if prev_c else 0.0))
+            q_dict = {
+                "price": round(price, 2),
+                "prev_close": round(prev_c, 2),
+                "day_high": round(high_p, 2),
+                "day_low": round(low_p, 2),
+                "change": round(ch, 2),
+                "change_pct": round(chp, 2),
+                "market_state": "REGULAR",
+                "live": True,
+            }
+            out[n] = q_dict
+            if ":" in n:
+                out[n.split(":", 1)[1]] = q_dict
         return out
     except Exception:
         return {}
+
+
+def fetch_fyers_quotes_sync(
+    db: Session,
+    user_id: int,
+    fyers_symbols: List[str],
+) -> Dict[str, float]:
+    """Fetch live LTPs from the user's configured FYERS API domain & token."""
+    full = fetch_fyers_full_quotes_sync(db, user_id, fyers_symbols)
+    return {k: round(float(v["price"]), 2) for k, v in full.items() if v.get("price") is not None}

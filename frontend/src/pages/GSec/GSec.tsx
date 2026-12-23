@@ -59,7 +59,10 @@ export default function GSecPage() {
       sorter: (a: any, b: any) => a.symbol.localeCompare(b.symbol),
       render: (v: string, r: any) => (
         <div>
-          <Tag color="geekblue" style={{ fontWeight: 600 }}>{v}</Tag>
+          <Space size={4} wrap>
+            <Tag color="geekblue" style={{ fontWeight: 600 }}>{v}</Tag>
+            {r.lots_count > 1 && <Tag color="purple">{r.lots_count} lots</Tag>}
+          </Space>
           <Text type="secondary" style={{ fontSize: 11, display: 'block' }}>{r.isin}</Text>
         </div>
       ),
@@ -73,6 +76,11 @@ export default function GSecPage() {
       title: 'Maturity', dataIndex: 'maturity_year', key: 'mat', align: 'center' as const,
       sorter: (a: any, b: any) => (a.maturity_year ?? 0) - (b.maturity_year ?? 0),
       render: (v: number | null) => v ?? '—',
+    },
+    {
+      title: 'Avg Buy (₹)', dataIndex: 'buy_price', key: 'bp', align: 'right' as const,
+      sorter: (a: any, b: any) => (a.buy_price ?? 0) - (b.buy_price ?? 0),
+      render: (v: number | null) => v != null ? fmt(v) : '—',
     },
     {
       title: 'Live Price (₹)', dataIndex: 'live_price', key: 'lp', align: 'right' as const,

@@ -92,7 +92,9 @@ async def refresh_all_ltp(
     failed = []
     async with httpx.AsyncClient() as client:
         for h in holdings:
-            res = await resolve_live_ltp(client, h.instrument_code, h.instrument_type, h.name)
+            res = await resolve_live_ltp(
+                client, h.instrument_code, h.instrument_type, h.name, db=db, user_id=current_user.id
+            )
             if res and res.get("ltp") is not None:
                 qty = Decimal(str(h.quantity or 1))
                 ltp_dec = Decimal(str(round(float(res["ltp"]), 4)))
@@ -114,7 +116,7 @@ def list_investments(
     current_user: User = Depends(get_current_user),
 ):
     fy = financial_year or get_current_financial_year()
-    return (
+    rows = (
         db.query(Investment)
         .filter(
             Investment.user_id == current_user.id,
@@ -124,6 +126,57 @@ def list_investments(
         .order_by(Investment.id.desc())
         .all()
     )
+    result = []
+    gsec_groups: dict[str, dict] = {}
+    for h in rows:
+        if h.instrument_type == "GSec":
+            raw_code = (h.instrument_code or h.name or "").strip().upper()
+            norm_code = raw_code if raw_code.endswith("-GS") else f"{raw_code}-GS" if "GS" in raw_code else raw_code
+            qty = Decimal(str(h.quantity or 1))
+            inv_v = Decimal(str(h.invested_value))
+            cur_v = Decimal(str(h.current_value)) if h.current_value is not None else None
+            if norm_code not in gsec_groups:
+                gsec_groups[norm_code] = {
+                    "row": h,
+                    "qty": qty,
+                    "inv": inv_v,
+                    "cur": cur_v,
+                }
+            else:
+                grp = gsec_groups[norm_code]
+                grp["qty"] += qty
+                grp["inv"] += inv_v
+                if cur_v is not None:
+                    grp["cur"] = (grp["cur"] or Decimal("0")) + cur_v
+        else:
+            result.append(h)
+
+    for grp in gsec_groups.values():
+        h = grp["row"]
+        tot_q = grp["qty"]
+        tot_inv = grp["inv"]
+        avg_buy = round(tot_inv / tot_q, 4) if tot_q > 0 else Decimal("0")
+        tot_cur = grp["cur"]
+        avg_ltp = round(tot_cur / tot_q, 4) if (tot_cur is not None and tot_q > 0) else h.ltp
+        result.append(InvestmentOut(
+            id=h.id,
+            user_id=h.user_id,
+            instrument_type=h.instrument_type,
+            instrument_code=h.instrument_code,
+            name=h.name,
+            quantity=float(tot_q),
+            buy_price=float(avg_buy),
+            ltp=float(avg_ltp) if avg_ltp is not None else None,
+            invested_value=float(round(tot_inv, 2)),
+            current_value=float(round(tot_cur, 2)) if tot_cur is not None else None,
+            investment_date=h.investment_date,
+            financial_year=h.financial_year,
+            notes=h.notes,
+            created_at=h.created_at,
+        ))
+
+    result.sort(key=lambda x: x.id, reverse=True)
+    return result
 
 
 @router.delete("/investment/{inv_id}", status_code=204)

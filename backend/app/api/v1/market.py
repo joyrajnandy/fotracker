@@ -24,6 +24,7 @@ from app.utils.financial_year import get_current_financial_year
 router = APIRouter(prefix="/market", tags=["Market"])
 
 _cache: dict = {"data": None, "ts": 0.0}
+_user_index_cache: dict[int, dict] = {}
 _CACHE_TTL = 5  # seconds
 
 # NSE BhavCopy GSec & FO caches
@@ -355,9 +356,12 @@ async def resolve_live_ltp(
     instrument_code: Optional[str],
     instrument_type: Optional[str] = None,
     name: Optional[str] = None,
+    db: Optional[Session] = None,
+    user_id: Optional[int] = None,
 ) -> Optional[dict]:
     """
     Resolve live LTP / NAV:
+    0. FYERS Live API (when configured by user)
     1. Webhook override cache (if pushed)
     2. Numeric AMFI Mutual Fund scheme code
     3. NSE BhavCopy Government Securities (-GS or ISIN IN00...)
@@ -365,7 +369,32 @@ async def resolve_live_ltp(
     5. AMFI scheme name search (scored for Direct/Growth)
     """
     code = (instrument_code or "").strip()
+    itype = (instrument_type or "").strip()
     clean_name = (name or "").strip()
+
+    # 0. FYERS Live API (when configured by the user)
+    if db is not None and user_id is not None and code:
+        try:
+            from app.services.fyers_service import fetch_fyers_quotes_sync
+            cu = code.upper()
+            candidates: list[str] = []
+            if itype == "GSec" or "GS" in cu:
+                base_gs = cu if cu.endswith("-GS") else f"{cu}-GS"
+                candidates = [f"NSE:{base_gs}", f"NSE:{cu}", f"BSE:{cu}"]
+            elif not cu.isdigit():
+                candidates = [f"NSE:{cu}-EQ", f"NSE:{cu}", f"BSE:{cu}"]
+            if candidates:
+                fq = fetch_fyers_quotes_sync(db, user_id, candidates)
+                for c in candidates:
+                    if c in fq and fq[c] > 0:
+                        return {
+                            "ltp": fq[c],
+                            "name": clean_name or code,
+                            "matched_code": code,
+                            "source": "FYERS Live API",
+                        }
+        except Exception:
+            pass
 
     # 1. Check webhook-pushed price override
     if code and code.upper() in _webhook_quotes:
@@ -468,47 +497,78 @@ async def _fetch_gift_nifty_quote(client: httpx.AsyncClient) -> dict:
     }
 
 
-async def _get_cached_indices() -> dict:
+async def _get_cached_indices(
+    db: Optional[Session] = None,
+    user_id: Optional[int] = None,
+) -> dict:
     now = time.time()
-    if _cache["data"] is not None and (now - _cache["ts"]) < _CACHE_TTL:
+    if user_id is not None:
+        uc = _user_index_cache.get(user_id)
+        if uc and (now - uc["ts"]) < _CACHE_TTL:
+            return uc["data"]
+    elif _cache["data"] is not None and (now - _cache["ts"]) < _CACHE_TTL:
         return _cache["data"]
 
+    fyers_quotes: dict[str, dict] = {}
+    if db is not None and user_id is not None:
+        try:
+            from app.services.fyers_service import fetch_fyers_full_quotes_sync
+            fyers_quotes = fetch_fyers_full_quotes_sync(
+                db,
+                user_id,
+                ["NSE:NIFTY50-INDEX", "BSE:SENSEX-INDEX", "NSE:GIFTNIFTY-INDEX"],
+            )
+        except Exception:
+            fyers_quotes = {}
+
+    nifty_f = fyers_quotes.get("NSE:NIFTY50-INDEX")
+    sensex_f = fyers_quotes.get("BSE:SENSEX-INDEX")
+    gift_f = fyers_quotes.get("NSE:GIFTNIFTY-INDEX")
+
     async with httpx.AsyncClient() as client:
-        nifty, sensex, gift_nifty = await asyncio.gather(
-            _fetch_yahoo_quote(client, "^NSEI", "NIFTY 50"),
-            _fetch_yahoo_quote(client, "^BSESN", "SENSEX"),
-            _fetch_gift_nifty_quote(client),
-        )
+        nifty_task = asyncio.sleep(0, result={**nifty_f, "symbol": "NIFTY 50"}) if nifty_f else _fetch_yahoo_quote(client, "^NSEI", "NIFTY 50")
+        sensex_task = asyncio.sleep(0, result={**sensex_f, "symbol": "SENSEX"}) if sensex_f else _fetch_yahoo_quote(client, "^BSESN", "SENSEX")
+        gift_task = asyncio.sleep(0, result={**gift_f, "symbol": "GIFT NIFTY"}) if gift_f else _fetch_gift_nifty_quote(client)
+        nifty, sensex, gift_nifty = await asyncio.gather(nifty_task, sensex_task, gift_task)
 
     payload = {"indices": [nifty, sensex, gift_nifty], "updated_at": int(now)}
     if nifty["live"] or sensex["live"] or gift_nifty["live"]:
-        _cache["data"] = payload
-        _cache["ts"] = now
+        if user_id is not None:
+            _user_index_cache[user_id] = {"data": payload, "ts": now}
+        else:
+            _cache["data"] = payload
+            _cache["ts"] = now
     return payload
 
 
 @router.get("/indices")
-async def get_market_indices(current_user: User = Depends(get_current_user)):
-    """Fetch real-time SENSEX and NIFTY 50 index quotes (15s shared cache)."""
-    return await _get_cached_indices()
+async def get_market_indices(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Fetch real-time SENSEX, NIFTY 50, and GIFT NIFTY quotes (FYERS API if configured, else fallback)."""
+    return await _get_cached_indices(db=db, user_id=current_user.id)
 
 
 @router.get("/stream")
-async def stream_market_indices(token: str = Query(...)):
+async def stream_market_indices(
+    token: str = Query(...),
+    db: Session = Depends(get_db),
+):
     """
-    Scalable Server-Sent Events (SSE) stream for live SENSEX & NIFTY updates.
-    Uses a single shared cache + webhook broadcaster so N clients cause 0 extra API calls.
+    Scalable Server-Sent Events (SSE) stream for live SENSEX, NIFTY 50 & GIFT NIFTY updates.
     """
     payload = decode_token(token)
     if not payload or payload.get("type") != "access":
         raise HTTPException(status_code=401, detail="Invalid token")
+    uid = int(payload["sub"]) if payload.get("sub") else None
 
     queue: asyncio.Queue = asyncio.Queue(maxsize=10)
     _sse_subscribers.add(queue)
 
     async def event_generator():
         try:
-            initial = await _get_cached_indices()
+            initial = await _get_cached_indices(db=db, user_id=uid)
             yield f"data: {json.dumps(initial)}\n\n"
             # Under WSGI (e.g. PythonAnywhere), do not hold the worker thread open indefinitely
             if os.getenv("DISABLE_BACKGROUND_FEEDER", "").lower() == "true" or os.getenv("PYTHONANYWHERE_DOMAIN"):
@@ -518,7 +578,7 @@ async def stream_market_indices(token: str = Query(...)):
                     pushed = await asyncio.wait_for(queue.get(), timeout=15.0)
                     yield f"data: {json.dumps(pushed)}\n\n"
                 except asyncio.TimeoutError:
-                    latest = await _get_cached_indices()
+                    latest = await _get_cached_indices(db=db, user_id=uid)
                     yield f"data: {json.dumps(latest)}\n\n"
         finally:
             _sse_subscribers.discard(queue)
@@ -527,21 +587,26 @@ async def stream_market_indices(token: str = Query(...)):
 
 
 @router.websocket("/ws")
-async def websocket_market_indices(websocket: WebSocket, token: str = Query(...)):
+async def websocket_market_indices(
+    websocket: WebSocket,
+    token: str = Query(...),
+    db: Session = Depends(get_db),
+):
     """WebSocket stream for live NIFTY 50, SENSEX, and GIFT NIFTY running market values."""
     payload = decode_token(token)
     if not payload or payload.get("type") != "access":
         await websocket.close(code=1008)
         return
+    uid = int(payload["sub"]) if payload.get("sub") else None
 
     await websocket.accept()
     _ws_clients.add(websocket)
     try:
-        initial = await _get_cached_indices()
+        initial = await _get_cached_indices(db=db, user_id=uid)
         await websocket.send_json(initial)
         while True:
             await asyncio.sleep(5)
-            latest = await _get_cached_indices()
+            latest = await _get_cached_indices(db=db, user_id=uid)
             await websocket.send_json(latest)
     except WebSocketDisconnect:
         pass
@@ -698,11 +763,14 @@ async def get_instrument_ltp(
     instrument_code: str = Query(..., min_length=1, max_length=120),
     instrument_type: Optional[str] = Query(default=None),
     name: Optional[str] = Query(default=None),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Fetch live LTP / NAV by AMFI code, NSE GSec BhavCopy (-GS / ISIN), or Yahoo ticker."""
+    """Fetch live LTP / NAV via FYERS API (if configured), NSE GSec BhavCopy, Yahoo, or AMFI."""
     async with httpx.AsyncClient() as client:
-        res = await resolve_live_ltp(client, instrument_code, instrument_type, name)
+        res = await resolve_live_ltp(
+            client, instrument_code, instrument_type, name, db=db, user_id=current_user.id
+        )
         if res:
             return {
                 "instrument_code": instrument_code,
@@ -743,25 +811,78 @@ async def get_gsec_bonds(
         .all()
     )
 
-    my_bonds = []
+    # Try FYERS live quotes for user's GSec holdings
+    fyers_gsec: dict[str, float] = {}
+    if holdings:
+        try:
+            from app.services.fyers_service import fetch_fyers_quotes_sync
+            f_syms = []
+            for h in holdings:
+                ck = (h.instrument_code or h.name or "").strip().upper()
+                if ck:
+                    f_syms.append(f"NSE:{ck if ck.endswith('-GS') else ck + '-GS'}")
+            if f_syms:
+                fyers_gsec = fetch_fyers_quotes_sync(db, current_user.id, list(set(f_syms)))
+        except Exception:
+            fyers_gsec = {}
+
+    # Club GSec holdings with the same code and calculate weighted average buy price
+    clubbed: dict[str, dict] = {}
     for h in holdings:
-        code_key = (h.instrument_code or h.name or "").strip().upper()
-        market_item = gsec_db["by_key"].get(code_key) or gsec_db["by_key"].get(code_key.replace("-GS", ""))
-        live_price = market_item["price"] if market_item else (float(h.ltp) if h.ltp is not None else None)
-        meta = _parse_gsec_metadata(h.instrument_code or h.name, market_item["name"] if market_item else h.name)
-        coupon = meta["coupon_rate"]
+        raw_code = (h.instrument_code or h.name or "").strip().upper()
+        norm_code = raw_code if raw_code.endswith("-GS") else f"{raw_code}-GS" if "GS" in raw_code else raw_code
+        market_item = gsec_db["by_key"].get(raw_code) or gsec_db["by_key"].get(raw_code.replace("-GS", ""))
+        fyers_lp = fyers_gsec.get(f"NSE:{norm_code}") or fyers_gsec.get(norm_code) or fyers_gsec.get(raw_code)
+        live_price = fyers_lp if fyers_lp is not None else (
+            market_item["price"] if market_item else (float(h.ltp) if h.ltp is not None else None)
+        )
         qty = float(h.quantity or 1)
-        buy_p = float(h.buy_price or h.invested_value)
         invested = float(h.invested_value)
-        curr_val = round(qty * live_price, 2) if live_price is not None else (float(h.current_value) if h.current_value is not None else None)
+
+        if norm_code not in clubbed:
+            clubbed[norm_code] = {
+                "id": h.id,
+                "symbol": h.instrument_code or h.name,
+                "market_item": market_item,
+                "name": market_item["name"] if market_item else h.name,
+                "live_price": live_price,
+                "qty": qty,
+                "invested_value": invested,
+                "lots_count": 1,
+                "fallback_curr_val": float(h.current_value) if h.current_value is not None else 0.0,
+                "has_fallback_cv": h.current_value is not None,
+            }
+        else:
+            grp = clubbed[norm_code]
+            grp["qty"] += qty
+            grp["invested_value"] += invested
+            grp["lots_count"] += 1
+            if live_price is not None:
+                grp["live_price"] = live_price
+            if h.current_value is not None:
+                grp["fallback_curr_val"] += float(h.current_value)
+                grp["has_fallback_cv"] = True
+
+    my_bonds = []
+    for norm_code, grp in clubbed.items():
+        market_item = grp["market_item"]
+        live_price = grp["live_price"]
+        meta = _parse_gsec_metadata(grp["symbol"], grp["name"])
+        coupon = meta["coupon_rate"]
+        qty = grp["qty"]
+        invested = round(grp["invested_value"], 2)
+        buy_p = round(invested / qty, 4) if qty > 0 else 0.0
+        curr_val = round(qty * live_price, 2) if live_price is not None else (
+            round(grp["fallback_curr_val"], 2) if grp["has_fallback_cv"] else None
+        )
         pnl = round(curr_val - invested, 2) if curr_val is not None else None
         cur_yield = round((coupon / live_price) * 100, 2) if (coupon and live_price and live_price > 0) else None
 
         my_bonds.append({
-            "id": h.id,
-            "symbol": h.instrument_code or h.name,
+            "id": grp["id"],
+            "symbol": grp["symbol"],
             "isin": market_item["isin"] if market_item else "—",
-            "name": market_item["name"] if market_item else h.name,
+            "name": grp["name"],
             "coupon_rate": coupon,
             "maturity_year": meta["maturity_year"],
             "interest_pay_dates": meta["interest_pay_dates"],
@@ -770,6 +891,7 @@ async def get_gsec_bonds(
             "face_value": 100.0,
             "qty": qty,
             "buy_price": buy_p,
+            "lots_count": grp["lots_count"],
             "live_price": live_price,
             "current_yield": cur_yield,
             "invested_value": invested,
