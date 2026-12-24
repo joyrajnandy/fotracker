@@ -126,32 +126,33 @@ def list_investments(
         .order_by(Investment.id.desc())
         .all()
     )
-    result = []
-    gsec_groups: dict[str, dict] = {}
+    groups: dict[tuple[str, str], dict] = {}
     for h in rows:
+        raw_code = (h.instrument_code or h.name or "").strip().upper()
         if h.instrument_type == "GSec":
-            raw_code = (h.instrument_code or h.name or "").strip().upper()
             norm_code = raw_code if raw_code.endswith("-GS") else f"{raw_code}-GS" if "GS" in raw_code else raw_code
-            qty = Decimal(str(h.quantity or 1))
-            inv_v = Decimal(str(h.invested_value))
-            cur_v = Decimal(str(h.current_value)) if h.current_value is not None else None
-            if norm_code not in gsec_groups:
-                gsec_groups[norm_code] = {
-                    "row": h,
-                    "qty": qty,
-                    "inv": inv_v,
-                    "cur": cur_v,
-                }
-            else:
-                grp = gsec_groups[norm_code]
-                grp["qty"] += qty
-                grp["inv"] += inv_v
-                if cur_v is not None:
-                    grp["cur"] = (grp["cur"] or Decimal("0")) + cur_v
         else:
-            result.append(h)
+            norm_code = raw_code
+        gkey = (h.instrument_type, norm_code)
+        qty = Decimal(str(h.quantity or 1))
+        inv_v = Decimal(str(h.invested_value))
+        cur_v = Decimal(str(h.current_value)) if h.current_value is not None else None
+        if gkey not in groups:
+            groups[gkey] = {
+                "row": h,
+                "qty": qty,
+                "inv": inv_v,
+                "cur": cur_v,
+            }
+        else:
+            grp = groups[gkey]
+            grp["qty"] += qty
+            grp["inv"] += inv_v
+            if cur_v is not None:
+                grp["cur"] = (grp["cur"] or Decimal("0")) + cur_v
 
-    for grp in gsec_groups.values():
+    result = []
+    for grp in groups.values():
         h = grp["row"]
         tot_q = grp["qty"]
         tot_inv = grp["inv"]
