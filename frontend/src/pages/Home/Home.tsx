@@ -428,25 +428,32 @@ export default function HomePage() {
       render: (v: number | null) => (v != null ? Number(v).toLocaleString('en-IN', { maximumFractionDigits: 4 }) : '1'),
     },
     {
-      title: 'Buy Value', dataIndex: 'buy_price', key: 'buy', align: 'right' as const, width: 110,
+      title: 'Avg. Cost', dataIndex: 'buy_price', key: 'buy', align: 'right' as const, width: 110,
       sorter: (a: Investment, b: Investment) => Number(a.buy_price ?? a.invested_value) - Number(b.buy_price ?? b.invested_value),
-      render: (v: number | null, row: Investment) => fmt(Number(v ?? row.invested_value)),
+      render: (v: number | null, row: Investment) => {
+        const val = Number(v ?? row.invested_value)
+        return `₹${val.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: row.instrument_type === 'Mutual Fund' ? 4 : 2 })}`
+      },
     },
     {
       title: 'LTP', dataIndex: 'ltp', key: 'ltp', align: 'right' as const, width: 110,
       sorter: (a: Investment, b: Investment) => Number(a.ltp ?? 0) - Number(b.ltp ?? 0),
-      render: (v: number | null) => (
-        <Text style={{ color: v != null ? '#2563eb' : '#94a3b8' }}>{v != null ? fmt(Number(v)) : '—'}</Text>
+      render: (v: number | null, row: Investment) => (
+        <Text style={{ color: v != null ? '#2563eb' : '#94a3b8' }}>
+          {v != null
+            ? `₹${Number(v).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: row.instrument_type === 'Mutual Fund' ? 4 : 2 })}`
+            : '—'}
+        </Text>
       ),
     },
     {
-      title: 'Invested (Qty×Buy)', dataIndex: 'invested_value', key: 'invested',
+      title: 'Invested', dataIndex: 'invested_value', key: 'invested',
       align: 'right' as const,
       sorter: (a: Investment, b: Investment) => Number(a.invested_value) - Number(b.invested_value),
       render: (v: number) => <Text strong>{fmt(v)}</Text>,
     },
     {
-      title: 'Current Value (Qty×LTP)', dataIndex: 'current_value', key: 'cv',
+      title: 'Cur. Val', dataIndex: 'current_value', key: 'cv',
       align: 'right' as const,
       sorter: (a: Investment, b: Investment) => Number(a.current_value ?? 0) - Number(b.current_value ?? 0),
       render: (v: number | null) => (
@@ -454,7 +461,7 @@ export default function HomePage() {
       ),
     },
     {
-      title: 'Holding P&L', key: 'holding_pnl', align: 'right' as const,
+      title: 'P&L', key: 'holding_pnl', align: 'right' as const,
       sorter: (a: Investment, b: Investment) => {
         const pa = a.current_value != null ? Number(a.current_value) - Number(a.invested_value) : 0
         const pb = b.current_value != null ? Number(b.current_value) - Number(b.invested_value) : 0
@@ -465,6 +472,23 @@ export default function HomePage() {
         const pnl = Number(row.current_value) - Number(row.invested_value)
         return (
           <Text strong style={{ color: pnl >= 0 ? '#10b981' : '#ef4444' }}>{fmtSigned(pnl)}</Text>
+        )
+      },
+    },
+    {
+      title: 'Net Chg.', key: 'net_chg', align: 'right' as const, width: 95,
+      sorter: (a: Investment, b: Investment) => {
+        const pa = a.current_value != null && Number(a.invested_value) > 0 ? ((Number(a.current_value) - Number(a.invested_value)) / Number(a.invested_value)) * 100 : 0
+        const pb = b.current_value != null && Number(b.invested_value) > 0 ? ((Number(b.current_value) - Number(b.invested_value)) / Number(b.invested_value)) * 100 : 0
+        return pa - pb
+      },
+      render: (_: any, row: Investment) => {
+        if (row.current_value == null || Number(row.invested_value) <= 0) return <Text type="secondary">—</Text>
+        const pct = ((Number(row.current_value) - Number(row.invested_value)) / Number(row.invested_value)) * 100
+        return (
+          <Text strong style={{ color: pct >= 0 ? '#10b981' : '#ef4444' }}>
+            {pct >= 0 ? '+' : ''}{pct.toFixed(2)}%
+          </Text>
         )
       },
     },
@@ -1102,18 +1126,26 @@ export default function HomePage() {
         >
           <Table dataSource={investments} columns={holdingColumns} rowKey="id" size="small" pagination={false} scroll={{ x: 960 }}
             summary={() => {
+              const totalInv = investments.reduce((s, r) => s + Number(r.invested_value), 0)
               const totalCv = investments.reduce((s, r) => r.current_value != null ? s + Number(r.current_value) : s, 0)
+              const totalPnl = investments.reduce((s, r) => r.current_value != null ? s + (Number(r.current_value) - Number(r.invested_value)) : s, 0)
+              const netPct = totalInv > 0 ? (totalPnl / totalInv) * 100 : 0
               return (
                 <Table.Summary.Row>
                   <Table.Summary.Cell index={0} colSpan={6}><Text strong>Total Holdings</Text></Table.Summary.Cell>
-                  <Table.Summary.Cell index={6} align="right"><Text strong>{fmt(totalInvested)}</Text></Table.Summary.Cell>
+                  <Table.Summary.Cell index={6} align="right"><Text strong>{fmt(totalInv)}</Text></Table.Summary.Cell>
                   <Table.Summary.Cell index={7} align="right">
                     <Text strong style={{ color: '#2563eb' }}>{totalCv > 0 ? fmt(totalCv) : '—'}</Text>
                   </Table.Summary.Cell>
                   <Table.Summary.Cell index={8} align="right">
-                    <Text strong style={{ color: holdingPnl >= 0 ? '#10b981' : '#ef4444' }}>{fmtSigned(holdingPnl)}</Text>
+                    <Text strong style={{ color: totalPnl >= 0 ? '#10b981' : '#ef4444' }}>{fmtSigned(totalPnl)}</Text>
                   </Table.Summary.Cell>
-                  <Table.Summary.Cell index={9} />
+                  <Table.Summary.Cell index={9} align="right">
+                    <Text strong style={{ color: netPct >= 0 ? '#10b981' : '#ef4444' }}>
+                      {netPct >= 0 ? '+' : ''}{netPct.toFixed(2)}%
+                    </Text>
+                  </Table.Summary.Cell>
+                  <Table.Summary.Cell index={10} />
                 </Table.Summary.Row>
               )
             }}
