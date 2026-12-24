@@ -43,11 +43,10 @@ def calculate_zerodha_charges_detailed(trades: list, brokerage_per_order: float 
         else:
             brokerage += brokerage_per_order
 
-    stt = 0.0
+    daily_stt: dict = defaultdict(float)
+    daily_stamp: dict = defaultdict(float)
     exch_charge = 0.0
-    ipft = 0.0
     sebi = 0.0
-    stamp = 0.0
 
     for t in trades:
         val = float(t.quantity) * float(t.price)
@@ -56,27 +55,29 @@ def calculate_zerodha_charges_detailed(trades: list, brokerage_per_order: float 
         is_fut = _is_futures_symbol(t.symbol)
 
         if t.trade_type == "buy":
-            stamp += val * (0.00002 if is_fut else 0.00003)
+            daily_stamp[t.trade_date] += val * (0.00002 if is_fut else 0.00003)
         else:
-            stt += val * (0.0005 if is_fut else 0.0015)
+            daily_stt[t.trade_date] += val * (0.0005 if is_fut else 0.0015)
 
         if is_fut:
-            exch_charge += 0.0 if is_bse else val * 0.0000173
-            ipft += 0.0 if is_bse else val * 0.000001
+            # NSE Futures Exch 0.00173% + IPFT 0.0001% = 0.00183% (Zerodha bundles IPFT in Exch Txn)
+            exch_charge += 0.0 if is_bse else val * 0.0000183
         else:
-            exch_charge += val * (0.000325 if is_bse else 0.0003503)
-            ipft += 0.0 if is_bse else val * 0.000005
+            # NSE Options Exch 0.03503% + IPFT 0.0005% = 0.03553%
+            exch_charge += val * (0.000325 if is_bse else 0.0003553)
 
         sebi += val * 0.000001
 
-    gst = 0.18 * (brokerage + exch_charge + ipft + sebi)
-    total = round(brokerage + stt + exch_charge + ipft + sebi + stamp + gst, 2)
+    stt = float(sum(round(v) for v in daily_stt.values()))
+    stamp = float(sum(round(v) for v in daily_stamp.values()))
+    gst = 0.18 * (brokerage + exch_charge + sebi)
+    total = round(brokerage + stt + exch_charge + sebi + stamp + gst, 2)
     return {
         "orders_count": len(order_groups),
         "base_brokerage": round(brokerage, 2),
         "stt": round(stt, 2),
         "exchange_txn": round(exch_charge, 2),
-        "ipft": round(ipft, 2),
+        "ipft": 0.0,
         "sebi": round(sebi, 2),
         "stamp_duty": round(stamp, 2),
         "gst": round(gst, 2),
